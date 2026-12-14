@@ -1,0 +1,403 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import { ArrowUpRight, ArrowDownLeft, Wallet, Loader2, X } from "lucide-react";
+import { MobileShell } from "@/components/ui/MobileShell";
+import { BottomNav } from "@/components/ui/BottomNav";
+import { DriverStateGate } from "@/components/driver/DriverStateGate";
+import { useDriverContext } from "@/lib/store/use-driver-context";
+import {
+  getDriverTopupRequests,
+  getDriverWalletLogs,
+  requestDriverTopup,
+  withdrawDriverBalance,
+} from "@/lib/supabase/queries/driver";
+import { getPublicPlatformSettings } from "@/lib/supabase/queries/customer";
+import { formatIDR } from "@/lib/utils/format";
+import type { DriverTopupRequest, DriverWalletLog } from "@/types/database";
+
+const PRESETS = [50000, 100000, 200000];
+
+export default function DriverWalletPage() {
+  const {
+    user,
+    driver,
+    setDriver,
+    loading: ctxLoading,
+    error: ctxError,
+    reloadDriver,
+  } = useDriverContext();
+
+  const [logs, setLogs] = useState<DriverWalletLog[]>([]);
+  const [topupRequests, setTopupRequests] = useState<DriverTopupRequest[]>([]);
+  const [minDeposit, setMinDeposit] = useState(0);
+  const [loadingLogs, setLoadingLogs] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  const [modalType, setModalType] = useState<"topup" | "withdraw" | null>(null);
+  const [amountInput, setAmountInput] = useState("50000");
+  const [noteInput, setNoteInput] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadLogs = useCallback(async () => {
+    if (!driver) return;
+    setLoadingLogs(true);
+    setErrorMsg(null);
+    try {
+      const [logData, requestData, settings] = await Promise.all([
+        getDriverWalletLogs(driver.id),
+        getDriverTopupRequests(driver.id),
+        getPublicPlatformSettings(),
+      ]);
+      setLogs(logData);
+      setTopupRequests(requestData);
+      setMinDeposit(Number(settings.driver_min_deposit ?? 0));
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal memuat riwayat dompet."
+      );
+    } finally {
+      setLoadingLogs(false);
+    }
+  }, [driver]);
+
+  useEffect(() => {
+    if (driver) {
+      loadLogs();
+    }
+  }, [driver, loadLogs]);
+
+  const handleTransaction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!modalType || !driver) return;
+
+    const amount = Number(amountInput);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setErrorMsg("Masukkan nominal yang valid.");
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    try {
+      if (modalType === "topup") {
+        await requestDriverTopup(
+          driver.id,
+          amount,
+          noteInput.trim() || undefined
+        );
+        setInfoMsg(
+          "Pengajuan top-up terkirim. Saldo bertambah setelah admin memverifikasi transfer."
+        );
+        setModalType(null);
+        setNoteInput("");
+        await loadLogs();
+        return;
+      }
+
+      const newBalance = await withdrawDriverBalance(
+        amount,
+        noteInput.trim() || undefined
+      );
+      setDriver({ ...driver, wallet_balance: newBalance });
+      setModalType(null);
+      setNoteInput("");
+      await loadLogs();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Transaksi dompet gagal diproses."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (ctxLoading || ctxError || !user || !driver) {
+    return (
+      <DriverStateGate
+        loading={ctxLoading}
+        isAuthenticated={Boolean(user)}
+        driver={driver}
+        requireActive={false}
+        error={ctxError}
+        onRetry={reloadDriver}
+      />
+    );
+  }
+
+  return (
+    <MobileShell className="pb-24">
+      <header className="px-page-margin pt-gutter-xl pb-gutter-md border-b border-light-outline-variant bg-light-surface">
+        <h1 className="font-headline text-headline-lg text-light-on-surface">
+          Pendapatan &amp; Dompet
+        </h1>
+      </header>
+
+      <main className="px-page-margin py-gutter-lg flex flex-col gap-gutter-xl">
+        {errorMsg ? (
+          <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
+            {errorMsg}
+          </div>
+        ) : null}
+
+        {infoMsg ? (
+          <div className="rounded-xl bg-success/10 border border-success/30 text-success px-gutter-md py-gutter-sm font-body text-body-sm">
+            {infoMsg}
+          </div>
+        ) : null}
+
+        <section className="rounded-xl bg-ink text-on-ink p-gutter-lg flex flex-col gap-gutter-md">
+          <div className="flex items-center justify-between">
+            <span className="font-body text-body-sm text-on-ink/80">
+              Saldo Deposit Komisi
+            </span>
+            <Wallet className="w-5 h-5 text-brand-gold" />
+          </div>
+          <span className="font-headline text-display-lg-mobile text-on-ink tabular-nums">
+            {formatIDR(Number(driver.wallet_balance))}
+          </span>
+          <p className="font-body text-body-sm text-on-ink/70">
+            Deposit minimal {formatIDR(minDeposit)} agar bisa klaim order. Fee
+            platform (biaya layanan + komisi) dipotong dari saldo ini.
+          </p>
+          {Number(driver.wallet_balance) < minDeposit ? (
+            <span className="self-start rounded-full bg-light-error text-on-error px-3 py-1 font-label text-label-sm">
+              Deposit kurang — ajukan top-up
+            </span>
+          ) : null}
+          <div className="grid grid-cols-2 gap-gutter-sm pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                setAmountInput("50000");
+                setModalType("topup");
+              }}
+              className="rounded-full bg-brand-gold text-on-brand-gold py-2.5 font-label text-label-md cursor-pointer"
+            >
+              Top-Up Saldo
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAmountInput("50000");
+                setModalType("withdraw");
+              }}
+              className="rounded-full bg-dark-surface-container-high text-on-ink py-2.5 font-label text-label-md cursor-pointer"
+            >
+              Tarik Dana
+            </button>
+          </div>
+        </section>
+
+        {topupRequests.length > 0 ? (
+          <section className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-sm">
+            <h2 className="font-headline text-title-md text-light-on-surface">
+              Pengajuan Top-Up
+            </h2>
+            {topupRequests.map((req) => (
+              <div
+                key={req.id}
+                className="flex items-center justify-between gap-gutter-sm"
+              >
+                <div className="min-w-0">
+                  <p className="font-label text-label-md text-light-on-surface tabular-nums">
+                    {formatIDR(Number(req.amount))}
+                  </p>
+                  <p className="font-body text-body-sm text-light-on-surface-variant">
+                    {new Date(req.created_at).toLocaleString("id-ID", {
+                      day: "numeric",
+                      month: "short",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                    {req.note ? ` · ${req.note}` : ""}
+                  </p>
+                </div>
+                <span
+                  className={`rounded-full px-2.5 py-1 font-label text-label-sm shrink-0 ${
+                    req.status === "pending"
+                      ? "bg-brand-gold/25 text-light-on-surface"
+                      : req.status === "approved"
+                      ? "bg-success/15 text-success"
+                      : "bg-light-error-container text-light-on-error-container"
+                  }`}
+                >
+                  {req.status === "pending"
+                    ? "Menunggu"
+                    : req.status === "approved"
+                    ? "Disetujui"
+                    : "Ditolak"}
+                </span>
+              </div>
+            ))}
+          </section>
+        ) : null}
+
+        <section className="flex flex-col gap-gutter-md">
+          <h2 className="font-headline text-title-md text-light-on-surface">
+            Riwayat Transaksi
+          </h2>
+
+          {loadingLogs ? (
+            <div className="rounded-xl bg-light-surface-container-low p-gutter-xl flex items-center justify-center gap-2 text-light-on-surface-variant font-body text-body-sm">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Memuat riwayat transaksi...</span>
+            </div>
+          ) : logs.length === 0 ? (
+            <div className="rounded-xl bg-light-surface-container-low p-gutter-xl text-center font-body text-body-sm text-light-on-surface-variant">
+              Belum ada riwayat transaksi dompet.
+            </div>
+          ) : (
+            <div className="flex flex-col gap-gutter-sm">
+              {logs.map((log) => {
+                const isCredit = Number(log.amount) >= 0;
+                return (
+                  <div
+                    key={log.id}
+                    className="rounded-xl bg-light-surface-container-low p-gutter-md flex items-center justify-between gap-gutter-md"
+                  >
+                    <div className="flex items-center gap-gutter-sm min-w-0">
+                      <span
+                        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                          isCredit
+                            ? "bg-success/15 text-success"
+                            : "bg-light-error-container text-light-on-error-container"
+                        }`}
+                      >
+                        {isCredit ? (
+                          <ArrowDownLeft className="w-4 h-4" />
+                        ) : (
+                          <ArrowUpRight className="w-4 h-4" />
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-label text-label-md text-light-on-surface truncate">
+                          {log.description || log.type}
+                        </p>
+                        <p className="font-body text-body-sm text-light-on-surface-variant">
+                          {new Date(log.created_at).toLocaleString("id-ID", {
+                            day: "numeric",
+                            month: "short",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`font-label text-label-md tabular-nums shrink-0 ${
+                        isCredit ? "text-success" : "text-light-error"
+                      }`}
+                    >
+                      {isCredit
+                        ? `+${formatIDR(Number(log.amount))}`
+                        : formatIDR(Number(log.amount))}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </main>
+
+      {modalType ? (
+        <div className="fixed inset-0 z-50 bg-ink/50 flex items-end sm:items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-light-surface p-gutter-lg flex flex-col gap-gutter-md shadow-xl">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-headline-md text-light-on-surface">
+                {modalType === "topup" ? "Ajukan Top-Up Deposit" : "Tarik Dana"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setModalType(null)}
+                aria-label="Tutup"
+                className="w-8 h-8 rounded-full bg-light-surface-container-low flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-gutter-xs">
+              {PRESETS.map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => setAmountInput(String(amt))}
+                  className={`rounded-full py-1.5 font-label text-label-sm border cursor-pointer ${
+                    Number(amountInput) === amt
+                      ? "bg-ink text-on-ink border-ink"
+                      : "bg-light-surface-container-low text-light-on-surface border-light-outline-variant"
+                  }`}
+                >
+                  {formatIDR(amt)}
+                </button>
+              ))}
+            </div>
+
+            <form
+              onSubmit={handleTransaction}
+              className="flex flex-col gap-gutter-md"
+            >
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-sm text-light-on-surface">
+                  Nominal (Rp)
+                </span>
+                <input
+                  type="number"
+                  required
+                  min={1000}
+                  value={amountInput}
+                  onChange={(e) => setAmountInput(e.target.value)}
+                  className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3 py-2.5 font-body text-body-md tabular-nums focus:border-ink focus:outline-none"
+                />
+                {modalType === "topup" ? (
+                  <span className="font-body text-[11px] text-light-on-surface-variant">
+                    Transfer ke rekening platform terlebih dahulu, lalu kirim
+                    pengajuan ini. Admin akan memverifikasi dan menambah saldo.
+                  </span>
+                ) : null}
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-sm text-light-on-surface">
+                  Catatan (Opsional)
+                </span>
+                <input
+                  type="text"
+                  value={noteInput}
+                  onChange={(e) => setNoteInput(e.target.value)}
+                  placeholder={
+                    modalType === "topup"
+                      ? "Contoh: Transfer BCA"
+                      : "Contoh: Rekening Mandiri"
+                  }
+                  className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3 py-2.5 font-body text-body-md focus:border-ink focus:outline-none"
+                />
+              </label>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-brand-gold text-on-brand-gold py-3 font-label text-label-md cursor-pointer disabled:opacity-60"
+              >
+                {submitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : null}
+                {submitting
+                  ? "Memproses..."
+                  : modalType === "topup"
+                  ? "Kirim Pengajuan Top-Up"
+                  : "Konfirmasi Penarikan"}
+              </button>
+            </form>
+          </div>
+        </div>
+      ) : null}
+
+      <BottomNav role="driver" />
+    </MobileShell>
+  );
+}

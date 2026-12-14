@@ -1,0 +1,349 @@
+import { supabase } from "@/lib/supabase/client";
+import { compressImageFile } from "@/lib/utils/image";
+import type {
+  Driver,
+  DriverTopupRequest,
+  DriverWalletLog,
+  MerchantBranch,
+  Order,
+  OrderItem,
+  VehicleType,
+} from "@/types/database";
+
+export interface DriverOrderRow extends Order {
+  order_items: OrderItem[];
+  customer: {
+    full_name: string;
+    phone: string | null;
+  } | null;
+  branch: {
+    branch_name: string;
+    address_text: string;
+    lat: number;
+    lng: number;
+    phone_wa: string;
+    merchants: {
+      name: string;
+    } | null;
+  } | null;
+}
+
+export interface NearbyBranchRow extends MerchantBranch {
+  merchants: {
+    name: string;
+  } | null;
+}
+
+// ============================================================================
+// DRIVER PROFILE & REGISTRATION
+// ============================================================================
+export async function getMyDriverProfile(
+  userId: string
+): Promise<Driver | null> {
+  const { data, error } = await supabase
+    .from("drivers")
+    .select("*")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (error) throw error;
+  return data as Driver | null;
+}
+
+export async function uploadDriverDocument(
+  userId: string,
+  docType: "ktp" | "sim" | "stnk" | "selfie_ktp",
+  file: File
+): Promise<string> {
+  const compressed = await compressImageFile(file, 500 * 1024, 1400);
+  const ext = compressed.name.split(".").pop() || "webp";
+  const path = `${userId}/${docType}-${Date.now()}.${ext}`;
+
+  const { error } = await supabase.storage
+    .from("driver-documents")
+    .upload(path, compressed, {
+      cacheControl: "3600",
+      upsert: true,
+    });
+
+  if (error) throw error;
+  return path;
+}
+
+export async function registerOrResubmitDriver(input: {
+  user_id: string;
+  full_name: string;
+  phone: string;
+  address_domicile: string;
+  vehicle_type: VehicleType;
+  vehicle_brand: string;
+  vehicle_year: number | null;
+  plate_number: string;
+  ktp_url?: string | null;
+  sim_url?: string | null;
+  stnk_url?: string | null;
+  selfie_ktp_url?: string | null;
+}): Promise<Driver> {
+  const { error: profileErr } = await supabase
+    .from("profiles")
+    .update({
+      full_name: input.full_name.trim(),
+      phone: input.phone.trim() || null,
+    })
+    .eq("id", input.user_id);
+
+  if (profileErr) throw profileErr;
+
+  const existing = await getMyDriverProfile(input.user_id);
+
+  if (existing) {
+    const { data, error } = await supabase
+      .from("drivers")
+      .update({
+        status: "pending",
+        rejection_reason: null,
+        address_domicile: input.address_domicile.trim(),
+        vehicle_type: input.vehicle_type,
+        vehicle_brand: input.vehicle_brand.trim(),
+        vehicle_year: input.vehicle_year,
+        plate_number: input.plate_number.trim().toUpperCase(),
+        ktp_url: input.ktp_url ?? existing.ktp_url,
+        sim_url: input.sim_url ?? existing.sim_url,
+        stnk_url: input.stnk_url ?? existing.stnk_url,
+        selfie_ktp_url: input.selfie_ktp_url ?? existing.selfie_ktp_url,
+      })
+      .eq("id", existing.id)
+      .select("*")
+      .single();
+
+    if (error) throw error;
+    return data as Driver;
+  }
+
+  const { data, error } = await supabase
+    .from("drivers")
+    .insert({
+      user_id: input.user_id,
+      status: "pending",
+      address_domicile: input.address_domicile.trim(),
+      vehicle_type: input.vehicle_type,
+      vehicle_brand: input.vehicle_brand.trim(),
+      vehicle_year: input.vehicle_year,
+      plate_number: input.plate_number.trim().toUpperCase(),
+      ktp_url: input.ktp_url || null,
+      sim_url: input.sim_url || null,
+      stnk_url: input.stnk_url || null,
+      selfie_ktp_url: input.selfie_ktp_url || null,
+    })
+    .select("*")
+    .single();
+
+  if (error) throw error;
+  return data as Driver;
+}
+
+export async function toggleDriverOnline(
+  driverId: string,
+  isOnline: boolean,
+  coords?: { lat: number; lng: number }
+): Promise<Driver> {
+  const payload: Record<string, unknown> = { is_online: isOnline };
+  if (coords) {
+    payload.current_lat = coords.lat;
+    payload.current_lng = coords.lng;
+  }
+
+  const { data, error } = await supabase
+    .from("drivers")
+    .update(payload)
+    .eq("id", driverId)
+    .select("*")
+    .single();
+
+  if (error) throw error;
+  return data as Driver;
+}
+
+// ============================================================================
+// DRIVER METRICS, AVAILABLE ORDERS & ACTIVE DELIVERY
+// ============================================================================
+export async function getDriverTodayMetrics(driverId: string) {
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+
+  const { data, error } = await supabase
+    .from("orders")
+    .select("id, delivery_fee, status")
+    .eq("driver_id", driverId)
+    .eq("status", "completed")
+    .gte("completed_at", todayStart.toISOString());
+
+  if (error) throw error;
+
+  const rows = data ?? [];
+  const todayEarnings = rows.reduce(
+    (sum, o) => sum + Number(o.delivery_fee ?? 0),
+    0
+  );
+
+  return {
+    todayEarnings,
+    tripCount: rows.length,
+  };
+}
+
+export async function getAvailableOrdersForDriver(): Promise<DriverOrderRow[]> {
+  const { data, error } = await supabase
+    .from("orders")
+    .select(
+      `
+      *,
+      order_items(*),
+      customer:profiles!orders_customer_id_fkey(full_name, phone),
+      branch:merchant_branches(branch_name, address_text, lat, lng, phone_wa, merchants(name))
+    `
+    )
+    .is("driver_id", null)
+    .in("status", ["cooking", "ready"])
+    .order("created_at", { ascending: true });
+
+  if (error) throw error;
+  return (data ?? []) as DriverOrderRow[];
+}
+
+export async function getDriverActiveOrder(
+  driverId: string
+): Promise<DriverOrderRow | null> {
+  const { data, error } = await supabase
+    .from("orders")
+    .select(
+      `
+      *,
+      order_items(*),
+      customer:profiles!orders_customer_id_fkey(full_name, phone),
+      branch:merchant_branches(branch_name, address_text, lat, lng, phone_wa, merchants(name))
+    `
+    )
+    .eq("driver_id", driverId)
+    .in("status", ["cooking", "ready", "delivering"])
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) throw error;
+  return data as DriverOrderRow | null;
+}
+
+export async function getNearbyActiveBranches(): Promise<NearbyBranchRow[]> {
+  const { data, error } = await supabase
+    .from("merchant_branches")
+    .select("*, merchants(name)")
+    .eq("is_active", true)
+    .eq("is_open", true)
+    .limit(6);
+
+  if (error) throw error;
+  return (data ?? []) as NearbyBranchRow[];
+}
+
+export async function claimDriverOrder(orderId: string): Promise<Order> {
+  const { data, error } = await supabase.rpc("claim_driver_order", {
+    p_order_id: orderId,
+  });
+
+  if (error) throw error;
+  return data as Order;
+}
+
+export async function startOrderDelivery(orderId: string): Promise<Order> {
+  const { data, error } = await supabase
+    .from("orders")
+    .update({ status: "delivering" })
+    .eq("id", orderId)
+    .select("*")
+    .single();
+
+  if (error) throw error;
+  return data as Order;
+}
+
+export async function confirmOrderPayment(orderId: string): Promise<Order> {
+  const { data, error } = await supabase.rpc("mark_order_paid", {
+    p_order_id: orderId,
+  });
+
+  if (error) throw error;
+  return data as Order;
+}
+
+export async function completeDriverDelivery(orderId: string): Promise<Order> {
+  const { data, error } = await supabase.rpc("complete_driver_delivery", {
+    p_order_id: orderId,
+  });
+
+  if (error) throw error;
+  return data as Order;
+}
+
+// ============================================================================
+// DRIVER WALLET & LOGS
+// ============================================================================
+export async function getDriverWalletLogs(
+  driverId: string
+): Promise<DriverWalletLog[]> {
+  const { data, error } = await supabase
+    .from("driver_wallet_logs")
+    .select("*")
+    .eq("driver_id", driverId)
+    .order("created_at", { ascending: false });
+
+  if (error) throw error;
+  return (data ?? []) as DriverWalletLog[];
+}
+
+export async function getDriverTopupRequests(
+  driverId: string
+): Promise<DriverTopupRequest[]> {
+  const { data, error } = await supabase
+    .from("driver_topup_requests")
+    .select("*")
+    .eq("driver_id", driverId)
+    .order("created_at", { ascending: false })
+    .limit(10);
+
+  if (error) throw error;
+  return (data ?? []) as DriverTopupRequest[];
+}
+
+export async function requestDriverTopup(
+  driverId: string,
+  amount: number,
+  note?: string
+): Promise<DriverTopupRequest> {
+  const { data, error } = await supabase
+    .from("driver_topup_requests")
+    .insert({
+      driver_id: driverId,
+      amount,
+      note: note?.trim() || null,
+    })
+    .select("*")
+    .single();
+
+  if (error) throw error;
+  return data as DriverTopupRequest;
+}
+
+export async function withdrawDriverBalance(
+  amount: number,
+  description?: string
+): Promise<number> {
+  const { data, error } = await supabase.rpc("driver_wallet_transaction", {
+    p_type: "withdraw",
+    p_amount: amount,
+    p_description: description ?? null,
+  });
+
+  if (error) throw error;
+  return Number(data ?? 0);
+}

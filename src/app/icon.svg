@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Kita Pesan">
+  <rect width="512" height="512" rx="128" fill="#F7C927"/>
+  <path d="M256 88C180.9 88 120 148.9 120 224c0 105.6 136 200 136 200s136-94.4 136-200c0-75.1-60.9-136-136-136z" fill="#1E1915"/>
+  <path d="M222 176c-9-12-9-21 0-33M256 168c-9-12-9-21 0-33M290 176c-9-12-9-21 0-33" stroke="#F7C927" stroke-width="14" stroke-linecap="round" fill="none"/>
+  <path d="M180 212h152a16 16 0 0 1 15.7 19.2C339.4 276.9 300.4 310 256 310s-83.4-33.1-91.7-78.8A16 16 0 0 1 180 212z" fill="#F7C927"/>
+</svg>

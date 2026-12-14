@@ -1,0 +1,417 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  ArrowLeft,
+  Navigation,
+  Store,
+  MapPin,
+  MessageCircle,
+  Phone,
+  CheckCircle2,
+  Loader2,
+  Bike,
+  Banknote,
+} from "lucide-react";
+import { MobileShell } from "@/components/ui/MobileShell";
+import { BottomNav } from "@/components/ui/BottomNav";
+import { DriverStateGate } from "@/components/driver/DriverStateGate";
+import { useDriverContext } from "@/lib/store/use-driver-context";
+import {
+  completeDriverDelivery,
+  confirmOrderPayment,
+  getDriverActiveOrder,
+  startOrderDelivery,
+  type DriverOrderRow,
+} from "@/lib/supabase/queries/driver";
+import { createWhatsAppLink, formatIDR } from "@/lib/utils/format";
+
+export default function DriverActiveDeliveryPage() {
+  const {
+    user,
+    driver,
+    loading: ctxLoading,
+    error: ctxError,
+    reloadDriver,
+  } = useDriverContext();
+
+  const [order, setOrder] = useState<DriverOrderRow | null>(null);
+  const [loadingOrder, setLoadingOrder] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [confirmingPayment, setConfirmingPayment] = useState(false);
+  const [completedFee, setCompletedFee] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadActiveOrder = useCallback(async () => {
+    if (!driver) return;
+    setLoadingOrder(true);
+    setErrorMsg(null);
+    try {
+      const data = await getDriverActiveOrder(driver.id);
+      setOrder(data);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal memuat pengantaran aktif."
+      );
+    } finally {
+      setLoadingOrder(false);
+    }
+  }, [driver]);
+
+  useEffect(() => {
+    if (driver && driver.status === "active") {
+      loadActiveOrder();
+    }
+  }, [driver, loadActiveOrder]);
+
+  const handleStartDelivery = async () => {
+    if (!order) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      await startOrderDelivery(order.id);
+      await loadActiveOrder();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal memperbarui status order."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmPayment = async () => {
+    if (!order) return;
+    setConfirmingPayment(true);
+    setErrorMsg(null);
+    try {
+      await confirmOrderPayment(order.id);
+      await loadActiveOrder();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Gagal mengonfirmasi pembayaran."
+      );
+    } finally {
+      setConfirmingPayment(false);
+    }
+  };
+
+  const handleCompleteDelivery = async () => {
+    if (!order) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const fee = Number(order.delivery_fee ?? 0);
+      await completeDriverDelivery(order.id);
+      setCompletedFee(fee);
+      setOrder(null);
+      await reloadDriver();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal menyelesaikan pengantaran."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (
+    ctxLoading ||
+    ctxError ||
+    !user ||
+    !driver ||
+    driver.status !== "active"
+  ) {
+    return (
+      <DriverStateGate
+        loading={ctxLoading}
+        isAuthenticated={Boolean(user)}
+        driver={driver}
+        requireActive={true}
+        error={ctxError}
+        onRetry={reloadDriver}
+      />
+    );
+  }
+
+  return (
+    <MobileShell className="pb-24">
+      <header className="px-page-margin py-gutter-lg border-b border-light-outline-variant flex items-center justify-between bg-light-surface sticky top-0 z-10">
+        <div className="flex items-center gap-gutter-md">
+          <Link
+            href="/driver"
+            aria-label="Kembali"
+            className="w-10 h-10 rounded-full bg-light-surface-container-low flex items-center justify-center text-light-on-surface"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </Link>
+          <div>
+            <h1 className="font-headline text-headline-md text-light-on-surface">
+              Pengantaran Aktif
+            </h1>
+            {order ? (
+              <p className="font-mono text-mono-sm text-light-on-surface-variant">
+                {order.order_code} • {order.payment_method.toUpperCase()}{" "}
+                {formatIDR(Number(order.total_amount))}
+              </p>
+            ) : null}
+          </div>
+        </div>
+        {order ? (
+          <span className="rounded-full bg-brand-gold text-on-brand-gold px-gutter-md py-1 font-label text-label-sm">
+            {order.status === "delivering" ? "Diantar" : "Ke Warung"}
+          </span>
+        ) : null}
+      </header>
+
+      <main className="px-page-margin py-gutter-lg flex flex-col gap-gutter-xl">
+        {errorMsg ? (
+          <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
+            {errorMsg}
+          </div>
+        ) : null}
+
+        {completedFee !== null ? (
+          <section className="rounded-xl bg-success/10 border border-success/30 p-gutter-xl flex flex-col items-center text-center gap-gutter-md">
+            <CheckCircle2 className="w-12 h-12 text-success" />
+            <h2 className="font-headline text-headline-md text-light-on-surface">
+              Pengantaran Selesai!
+            </h2>
+            <p className="font-body text-body-md text-light-on-surface-variant">
+              Ongkir {formatIDR(completedFee)} selesai dicatat dan potongan
+              komisi otomatis diproses.
+            </p>
+            <Link
+              href="/driver"
+              className="rounded-full bg-brand-gold text-on-brand-gold px-gutter-xl py-2.5 font-label text-label-md"
+            >
+              Cari Order Berikutnya
+            </Link>
+          </section>
+        ) : loadingOrder ? (
+          <div className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-xl flex items-center justify-center gap-2 text-light-on-surface-variant font-body text-body-sm">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>Memuat detail pengantaran...</span>
+          </div>
+        ) : !order ? (
+          <section className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-xl flex flex-col items-center text-center gap-gutter-md">
+            <Bike className="w-10 h-10 text-light-on-surface-variant/60" />
+            <h2 className="font-headline text-title-md text-light-on-surface">
+              Belum Ada Pengantaran Aktif
+            </h2>
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              Ambil pesanan yang tersedia di halaman Beranda Order untuk mulai
+              mengantar.
+            </p>
+            <Link
+              href="/driver"
+              className="rounded-full bg-brand-gold text-on-brand-gold px-gutter-xl py-2.5 font-label text-label-md"
+            >
+              Lihat Order Masuk
+            </Link>
+          </section>
+        ) : (
+          <>
+            {/* Pickup Card */}
+            <section className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+              <div className="flex items-start gap-gutter-sm">
+                <Store className="w-5 h-5 text-light-primary shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-label text-label-sm text-light-on-surface-variant">
+                    Titik Ambil ({order.status === "ready" ? "Siap Diambil" : "Dimasak"})
+                  </span>
+                  <h2 className="font-headline text-title-md text-light-on-surface">
+                    {order.branch?.merchants?.name || "Warung"} •{" "}
+                    {order.branch?.branch_name}
+                  </h2>
+                  <p className="font-body text-body-sm text-light-on-surface-variant">
+                    {order.pickup_address}
+                  </p>
+                </div>
+              </div>
+
+              <a
+                href={`https://maps.google.com/?q=${order.pickup_lat},${order.pickup_lng}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-ink text-on-ink py-2.5 font-label text-label-md"
+              >
+                <Navigation className="w-4 h-4 text-brand-gold" />
+                Buka Rute ke Warung
+              </a>
+            </section>
+
+            {/* Dropoff Card */}
+            <section className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+              <div className="flex items-start gap-gutter-sm">
+                <MapPin className="w-5 h-5 text-success shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-label text-label-sm text-light-on-surface-variant">
+                    Titik Antar ({Number(order.distance_km).toFixed(1)} km) •{" "}
+                    {order.customer?.full_name || "Pelanggan"}
+                  </span>
+                  <h2 className="font-headline text-title-md text-light-on-surface">
+                    {order.dropoff_address}
+                  </h2>
+                  {order.customer_note ? (
+                    <p className="font-body text-body-sm text-light-on-surface-variant">
+                      Catatan: {order.customer_note}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+
+              <a
+                href={`https://maps.google.com/?q=${order.dropoff_lat},${order.dropoff_lng}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface py-2.5 font-label text-label-md"
+              >
+                <Navigation className="w-4 h-4 text-success" />
+                Buka Rute ke Pembeli
+              </a>
+
+              {order.customer?.phone ? (
+                <div className="grid grid-cols-2 gap-gutter-sm">
+                  <a
+                    href={createWhatsAppLink(
+                      order.customer.phone,
+                      `Halo Kak ${order.customer.full_name}, saya driver Kita Pesan sedang menuju lokasi Anda untuk pesanan ${order.order_code}.`
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center justify-center gap-2 rounded-full bg-success text-on-success py-2.5 font-label text-label-md"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    Chat Pembeli
+                  </a>
+                  <a
+                    href={`tel:${order.customer.phone}`}
+                    className="inline-flex items-center justify-center gap-2 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface py-2.5 font-label text-label-md"
+                  >
+                    <Phone className="w-4 h-4" />
+                    Telepon
+                  </a>
+                </div>
+              ) : null}
+            </section>
+
+            {/* Items */}
+            <section className="rounded-xl bg-light-surface-container-low p-gutter-lg flex flex-col gap-gutter-xs">
+              <h3 className="font-headline text-title-md text-light-on-surface mb-1">
+                Detail Pesanan
+              </h3>
+              {order.order_items.map((item) => (
+                <p
+                  key={item.id}
+                  className="font-body text-body-md text-light-on-surface"
+                >
+                  {item.quantity}× {item.menu_name_snapshot}
+                </p>
+              ))}
+              <div className="pt-2 mt-2 border-t border-light-outline-variant flex justify-between font-label text-label-lg">
+                <span>
+                  {order.payment_method === "cod"
+                    ? "Tagih COD ke Pembeli"
+                    : "Total Pesanan (QRIS)"}
+                </span>
+                <span className="tabular-nums">
+                  {formatIDR(Number(order.total_amount))}
+                </span>
+              </div>
+            </section>
+
+            {/* Payment Confirmation */}
+            <section className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+              <div className="flex items-start justify-between gap-gutter-sm">
+                <div className="flex items-start gap-gutter-sm">
+                  <Banknote className="w-5 h-5 text-light-primary shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-label text-label-md text-light-on-surface">
+                      Pembayaran{" "}
+                      {order.payment_method === "cod"
+                        ? "Tunai (COD)"
+                        : "QRIS Statis"}
+                    </p>
+                    <p className="font-body text-body-sm text-light-on-surface-variant">
+                      {order.payment_status === "paid"
+                        ? "Pembayaran sudah dikonfirmasi."
+                        : order.payment_method === "cod"
+                        ? "Terima uang tunai sebelum menekan konfirmasi."
+                        : "Pastikan notifikasi dana masuk sudah terlihat."}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`rounded-full px-3 py-1 font-label text-label-sm shrink-0 ${
+                    order.payment_status === "paid"
+                      ? "bg-success/15 text-success"
+                      : "bg-brand-gold/25 text-light-on-surface"
+                  }`}
+                >
+                  {order.payment_status === "paid" ? "Lunas" : "Belum bayar"}
+                </span>
+              </div>
+
+              {order.payment_status !== "paid" ? (
+                <button
+                  type="button"
+                  disabled={confirmingPayment || submitting}
+                  onClick={handleConfirmPayment}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-ink text-on-ink py-2.5 font-label text-label-md cursor-pointer disabled:opacity-60"
+                >
+                  {confirmingPayment ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 text-brand-gold" />
+                  )}
+                  {confirmingPayment
+                    ? "Mengonfirmasi..."
+                    : "Konfirmasi Pembayaran Diterima"}
+                </button>
+              ) : null}
+            </section>
+
+            {/* Action Button */}
+            {order.status !== "delivering" ? (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleStartDelivery}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-brand-gold text-on-brand-gold py-gutter-md font-label text-label-lg cursor-pointer active:scale-95 transition-transform disabled:opacity-60"
+              >
+                {submitting ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-5 h-5" />
+                )}
+                Pesanan Diambil &amp; Mulai Antar
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={submitting || order.payment_status !== "paid"}
+                onClick={handleCompleteDelivery}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-success text-on-success py-gutter-md font-label text-label-lg cursor-pointer active:scale-95 transition-transform disabled:opacity-60"
+              >
+                {submitting ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-5 h-5" />
+                )}
+                {order.payment_status !== "paid"
+                  ? "Konfirmasi pembayaran dulu"
+                  : "Selesaikan Pengantaran"}
+              </button>
+            )}
+          </>
+        )}
+      </main>
+
+      <BottomNav role="driver" />
+    </MobileShell>
+  );
+}

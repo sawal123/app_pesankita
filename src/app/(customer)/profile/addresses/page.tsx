@@ -11,6 +11,8 @@ import {
   Loader2,
   X,
   LogIn,
+  Pencil,
+  AlertTriangle,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { MapPicker } from "@/components/maps/MapPicker";
@@ -20,6 +22,7 @@ import {
   deleteSavedAddress,
   getSavedAddresses,
   setDefaultSavedAddress,
+  updateSavedAddress,
 } from "@/lib/supabase/queries/customer";
 import type { SavedAddress } from "@/types/database";
 
@@ -37,6 +40,10 @@ export default function SavedAddressesPage() {
   const [lng, setLng] = useState(106.8131);
   const [isDefault, setIsDefault] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SavedAddress | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const loadAddresses = useCallback(async () => {
     if (!user) return;
@@ -63,28 +70,76 @@ export default function SavedAddressesPage() {
     loadAddresses();
   }, [authLoading, user, loadAddresses]);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingId(null);
+    setLabel("Rumah");
+    setAddressText("");
+    setLandmark("");
+    setIsDefault(addresses.length === 0);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (addr: SavedAddress) => {
+    setEditingId(addr.id);
+    setLabel(addr.label);
+    setAddressText(addr.address_text);
+    setLandmark(addr.landmark ?? "");
+    setLat(Number(addr.lat));
+    setLng(Number(addr.lng));
+    setIsDefault(addr.is_default);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setModalOpen(false);
+    setEditingId(null);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
     setSubmitting(true);
     setErrorMsg(null);
+    setSuccessMsg(null);
     try {
-      await createSavedAddress({
-        user_id: user.id,
-        label,
-        address_text: addressText,
-        landmark,
-        lat,
-        lng,
-        is_default: isDefault || addresses.length === 0,
-      });
+      if (editingId) {
+        await updateSavedAddress(user.id, editingId, {
+          label,
+          address_text: addressText,
+          landmark,
+          lat,
+          lng,
+          is_default: isDefault,
+        });
+        setSuccessMsg("Alamat berhasil diperbarui.");
+      } else {
+        await createSavedAddress({
+          user_id: user.id,
+          label,
+          address_text: addressText,
+          landmark,
+          lat,
+          lng,
+          is_default: isDefault || addresses.length === 0,
+        });
+        setSuccessMsg("Alamat berhasil ditambahkan.");
+      }
       setModalOpen(false);
+      setEditingId(null);
       setAddressText("");
       setLandmark("");
       await loadAddresses();
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Gagal menambah alamat."
+        err instanceof Error
+          ? err.message
+          : editingId
+          ? "Gagal memperbarui alamat."
+          : "Gagal menambah alamat."
       );
     } finally {
       setSubmitting(false);
@@ -103,14 +158,22 @@ export default function SavedAddressesPage() {
     }
   };
 
-  const handleDelete = async (addressId: string) => {
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
     try {
-      await deleteSavedAddress(addressId);
-      setAddresses((prev) => prev.filter((a) => a.id !== addressId));
+      await deleteSavedAddress(deleteTarget.id);
+      setAddresses((prev) => prev.filter((a) => a.id !== deleteTarget.id));
+      setDeleteTarget(null);
+      setSuccessMsg("Alamat berhasil dihapus.");
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Gagal menghapus alamat."
       );
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -132,7 +195,7 @@ export default function SavedAddressesPage() {
         {user ? (
           <button
             type="button"
-            onClick={() => setModalOpen(true)}
+            onClick={openCreateModal}
             className="inline-flex items-center gap-1 rounded-full bg-brand-gold text-on-brand-gold px-gutter-md py-1.5 font-label text-label-sm cursor-pointer"
           >
             <Plus className="w-4 h-4" />
@@ -145,6 +208,13 @@ export default function SavedAddressesPage() {
         {errorMsg ? (
           <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
             {errorMsg}
+          </div>
+        ) : null}
+
+        {successMsg ? (
+          <div className="rounded-xl bg-success/10 border border-success/30 text-success px-gutter-md py-gutter-sm font-body text-body-sm flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{successMsg}</span>
           </div>
         ) : null}
 
@@ -214,7 +284,15 @@ export default function SavedAddressesPage() {
                   )}
                   <button
                     type="button"
-                    onClick={() => handleDelete(addr.id)}
+                    onClick={() => openEditModal(addr)}
+                    aria-label="Edit alamat"
+                    className="p-1.5 rounded-full bg-light-surface-container-high text-light-on-surface cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(addr)}
                     aria-label="Hapus alamat"
                     className="p-1.5 rounded-full bg-light-error-container text-light-on-error-container cursor-pointer"
                   >
@@ -244,11 +322,11 @@ export default function SavedAddressesPage() {
           <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl bg-light-surface p-gutter-lg flex flex-col gap-gutter-md shadow-xl">
             <div className="flex items-center justify-between">
               <h2 className="font-headline text-headline-md text-light-on-surface">
-                Tambah Alamat Baru
+                {editingId ? "Edit Alamat" : "Tambah Alamat Baru"}
               </h2>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={closeModal}
                 aria-label="Tutup"
                 className="w-8 h-8 rounded-full bg-light-surface-container-low flex items-center justify-center cursor-pointer"
               >
@@ -256,7 +334,7 @@ export default function SavedAddressesPage() {
               </button>
             </div>
 
-            <form onSubmit={handleCreate} className="flex flex-col gap-gutter-md">
+            <form onSubmit={handleSubmit} className="flex flex-col gap-gutter-md">
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-sm">Label Alamat</span>
                 <input
@@ -323,9 +401,59 @@ export default function SavedAddressesPage() {
                 disabled={submitting}
                 className="w-full rounded-full bg-brand-gold text-on-brand-gold py-3 font-label text-label-md cursor-pointer disabled:opacity-60"
               >
-                {submitting ? "Menyimpan..." : "Simpan Alamat"}
+                {submitting
+                  ? "Menyimpan..."
+                  : editingId
+                  ? "Simpan Perubahan"
+                  : "Simpan Alamat"}
               </button>
             </form>
+          </div>
+        </div>
+      ) : null}
+
+      {deleteTarget ? (
+        <div className="fixed inset-0 z-50 bg-ink/50 flex items-end sm:items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-light-surface p-gutter-lg flex flex-col gap-gutter-md shadow-xl">
+            <div className="flex flex-col items-center text-center gap-gutter-sm">
+              <span className="w-12 h-12 rounded-full bg-light-error-container text-light-on-error-container flex items-center justify-center">
+                <AlertTriangle className="w-6 h-6" />
+              </span>
+              <h2 className="font-headline text-headline-md text-light-on-surface">
+                Hapus Alamat?
+              </h2>
+              <p className="font-body text-body-sm text-light-on-surface-variant">
+                Alamat{" "}
+                <span className="font-label text-light-on-surface">
+                  {deleteTarget.label}
+                </span>{" "}
+                akan dihapus permanen dari daftar alamat tersimpan.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-gutter-sm">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="rounded-full border border-light-outline-variant py-2.5 font-label text-label-md text-light-on-surface cursor-pointer disabled:opacity-60"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleDelete}
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-light-error text-on-error py-2.5 font-label text-label-md cursor-pointer disabled:opacity-60"
+              >
+                {deleting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Trash2 className="w-4 h-4" />
+                )}
+                {deleting ? "Menghapus..." : "Hapus"}
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

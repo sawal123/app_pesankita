@@ -624,7 +624,7 @@ export function MapPicker({
       </div>
 
       {/* Interactive Leaflet Map */}
-      <div className="relative rounded-xl overflow-hidden border border-light-outline-variant">
+      <div className="relative isolate rounded-xl overflow-hidden border border-light-outline-variant">
         <div ref={mapContainerRef} className={`w-full ${heightClass} z-0`} />
         {pinHint ? (
           <div

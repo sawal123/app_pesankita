@@ -12,3 +12,4 @@
 ## Product / UX
 
 - Judges features by how they behave for non-technical ("orang awam") end users: expects flows to work correctly without manual correction or specialized knowledge. Confidence: 0.55
+- Wants destructive actions to be guarded by an explicit confirmation modal (not immediate deletion) and every successful mutation to surface a visible success notification. Confidence: 0.55

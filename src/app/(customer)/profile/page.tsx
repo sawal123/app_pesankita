@@ -18,10 +18,14 @@ import {
   Pencil,
   Check,
   Loader2,
+  Trash2,
+  X,
+  AlertTriangle,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { useAuth } from "@/lib/store/auth-context";
+import { supabase } from "@/lib/supabase/client";
 import { updateCustomerProfile } from "@/lib/supabase/queries/customer";
 
 const PROFILE_LINKS = [
@@ -73,6 +77,10 @@ export default function ProfilePage() {
   const [phone, setPhone] = useState("");
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirmed, setDeleteConfirmed] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     if (profile) {
@@ -103,6 +111,41 @@ export default function ProfilePage() {
   const handleSignOut = async () => {
     await signOut();
     router.push("/login");
+  };
+
+  const handleDeleteAccount = async () => {
+    setDeletingAccount(true);
+    setDeleteError(null);
+    try {
+      const { data, error } = await supabase.functions.invoke("delete-account", {
+        body: {},
+      });
+
+      if (error) {
+        let message = "Gagal menghapus akun. Coba lagi.";
+        try {
+          const body = await error.context?.json?.();
+          if (body?.message) message = body.message;
+        } catch {
+          // Respons bukan JSON: pakai pesan default.
+        }
+        throw new Error(message);
+      }
+
+      const result = data as { success?: boolean; message?: string } | null;
+      if (!result?.success) {
+        throw new Error(result?.message ?? "Gagal menghapus akun.");
+      }
+
+      await signOut();
+      router.replace("/hapus-akun?status=berhasil");
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : "Gagal menghapus akun."
+      );
+    } finally {
+      setDeletingAccount(false);
+    }
   };
 
   const displayName =
@@ -282,6 +325,33 @@ export default function ProfilePage() {
         </section>
 
         {user ? (
+          <section className="flex flex-col gap-gutter-sm">
+            <h2 className="font-headline text-title-md text-light-on-surface">
+              Hapus Akun
+            </h2>
+            <div className="rounded-xl border border-light-error/40 bg-light-error-container/30 p-gutter-md flex flex-col gap-gutter-sm">
+              <p className="font-body text-body-sm text-light-on-surface-variant">
+                Data pribadi (alamat tersimpan, tiket bantuan, dan dokumen
+                driver) akan dihapus. Riwayat pesanan tetap disimpan tanpa
+                identitas Anda untuk keperluan pembukuan.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteOpen(true);
+                  setDeleteConfirmed(false);
+                  setDeleteError(null);
+                }}
+                className="self-start inline-flex items-center gap-2 rounded-full bg-light-error text-on-error px-gutter-md py-2 font-label text-label-sm cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+                Hapus Akun Saya
+              </button>
+            </div>
+          </section>
+        ) : null}
+
+        {user ? (
           <button
             type="button"
             onClick={handleSignOut}
@@ -292,6 +362,83 @@ export default function ProfilePage() {
           </button>
         ) : null}
       </main>
+
+      {deleteOpen ? (
+        <div className="fixed inset-0 z-50 bg-ink/50 flex items-end sm:items-center justify-center p-4">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl bg-light-surface p-gutter-lg flex flex-col gap-gutter-md shadow-xl">
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline text-headline-md text-light-on-surface">
+                Hapus Akun Permanen
+              </h2>
+              <button
+                type="button"
+                onClick={() => setDeleteOpen(false)}
+                aria-label="Tutup"
+                className="w-8 h-8 rounded-full bg-light-surface-container-low flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-light-error-container/40 border border-light-error/30 p-gutter-md flex items-start gap-gutter-sm">
+              <AlertTriangle className="w-5 h-5 text-light-error shrink-0 mt-0.5" />
+              <p className="font-body text-body-sm text-light-on-surface">
+                Tindakan ini tidak dapat dibatalkan. Anda akan keluar dari akun
+                dan tidak bisa masuk lagi dengan akun ini.
+              </p>
+            </div>
+
+            <ul className="font-body text-body-sm text-light-on-surface-variant list-disc pl-5 flex flex-col gap-1">
+              <li>Alamat tersimpan, patokan, dan tiket bantuan dihapus.</li>
+              <li>Dokumen driver dihapus dari penyimpanan.</li>
+              <li>Nama, nomor HP, dan email auth disamarkan.</li>
+              <li>Riwayat pesanan tetap ada tanpa identitas pribadi.</li>
+            </ul>
+
+            {deleteError ? (
+              <p className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
+                {deleteError}
+              </p>
+            ) : null}
+
+            <label className="flex items-start gap-gutter-sm rounded-xl bg-light-surface-container-low px-3 py-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={deleteConfirmed}
+                onChange={(e) => setDeleteConfirmed(e.target.checked)}
+                className="w-4 h-4 mt-0.5 accent-ink"
+              />
+              <span className="font-body text-body-sm text-light-on-surface">
+                Saya memahami akun dan data pribadi saya akan dihapus.
+              </span>
+            </label>
+
+            <div className="grid grid-cols-2 gap-gutter-sm">
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => setDeleteOpen(false)}
+                className="rounded-full border border-light-outline-variant py-2.5 font-label text-label-md text-light-on-surface cursor-pointer disabled:opacity-60"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={!deleteConfirmed || deletingAccount}
+                onClick={handleDeleteAccount}
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-light-error text-on-error py-2.5 font-label text-label-md cursor-pointer disabled:opacity-50"
+              >
+                {deletingAccount ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Trash2 className="w-4 h-4" />
+                )}
+                {deletingAccount ? "Menghapus..." : "Hapus Akun"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <BottomNav role="customer" />
     </MobileShell>

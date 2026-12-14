@@ -252,6 +252,44 @@ export async function setDefaultSavedAddress(
   if (error) throw error;
 }
 
+export async function updateSavedAddress(
+  userId: string,
+  addressId: string,
+  input: {
+    label: string;
+    address_text: string;
+    landmark?: string | null;
+    lat: number;
+    lng: number;
+    is_default?: boolean;
+  }
+): Promise<SavedAddress> {
+  if (input.is_default) {
+    await supabase
+      .from("saved_addresses")
+      .update({ is_default: false })
+      .eq("user_id", userId);
+  }
+
+  const { data, error } = await supabase
+    .from("saved_addresses")
+    .update({
+      label: input.label.trim(),
+      address_text: input.address_text.trim(),
+      landmark: input.landmark?.trim() || null,
+      lat: input.lat,
+      lng: input.lng,
+      ...(input.is_default !== undefined ? { is_default: input.is_default } : {}),
+    })
+    .eq("id", addressId)
+    .eq("user_id", userId)
+    .select("*")
+    .single();
+
+  if (error) throw error;
+  return data as SavedAddress;
+}
+
 export async function deleteSavedAddress(addressId: string): Promise<void> {
   const { error } = await supabase
     .from("saved_addresses")

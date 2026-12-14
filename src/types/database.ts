@@ -20,6 +20,7 @@ export interface Profile {
   is_driver: boolean;
   is_admin: boolean;
   is_blocked: boolean;
+  deleted_at: string | null;
   created_at: string;
 }
 

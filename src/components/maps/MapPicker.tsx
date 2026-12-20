@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Search, Navigation, Loader2, MapPin, Link2, Move, Check } from "lucide-react";
+import { Search, Navigation, Loader2, MapPin, Link2, Move, Check, X } from "lucide-react";
 import "leaflet/dist/leaflet.css";
 import type L from "leaflet";
 import { supabase } from "@/lib/supabase/client";
@@ -92,6 +92,29 @@ const COORD_PATTERNS: RegExp[] = [
 
 const HOUSE_NUMBER_PATTERN = /\b(?:no\.?|nomor)\s*(\d+[a-zA-Z]?)\b/i;
 
+async function fetchWithTimeout(
+  url: string,
+  timeoutMs: number,
+  parentSignal?: AbortSignal
+): Promise<Response> {
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort();
+    } else {
+      parentSignal.addEventListener("abort", onParentAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    parentSignal?.removeEventListener("abort", onParentAbort);
+  }
+}
+
 function extractCoords(raw: string): Coords | null {
   if (!raw) return null;
   let text = raw;
@@ -168,6 +191,8 @@ export function MapPicker({
   const markerRef = useRef<L.Marker | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const coordsRef = useRef({ lat, lng });
+  coordsRef.current = { lat, lng };
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searching, setSearching] = useState(false);
@@ -194,8 +219,9 @@ export function MapPicker({
   ) => {
     setReversing(true);
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${nextLat}&lon=${nextLng}&accept-language=id`
+      const res = await fetchWithTimeout(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${nextLat}&lon=${nextLng}&accept-language=id`,
+        5000
       );
       if (!res.ok) throw new Error("Reverse geocode gagal");
       const data = (await res.json()) as { display_name?: string };
@@ -308,20 +334,25 @@ export function MapPicker({
     }
   }, [lat, lng]);
 
-  // Debounced address search (Photon + Nominatim with Indonesian normalization & fallback)
+  // Debounced address search (Photon -> Nominatim -> Supabase Edge Function `geocode`)
   useEffect(() => {
     const q = searchQuery.trim();
     if (q.length < 3) {
       setSuggestions([]);
       setHasSearched(false);
+      setSearching(false);
       return;
     }
 
     let cancelled = false;
+    const controller = new AbortController();
+
     const timer = setTimeout(async () => {
+      if (cancelled) return;
       setSearching(true);
       setHasSearched(false);
       try {
+        const { lat: biasLat, lng: biasLng } = coordsRef.current;
         const { expanded, withoutHouseNumber } = normalizeAddressQuery(q);
         const searchTerms = Array.from(
           new Set([expanded, withoutHouseNumber].filter((t) => t.length >= 3))
@@ -331,49 +362,56 @@ export function MapPicker({
 
         // 1. Try Photon (tolerates house numbers & biases to current map lat/lng)
         for (const term of searchTerms) {
+          if (cancelled) break;
           try {
-            const photonRes = await fetch(
+            const photonRes = await fetchWithTimeout(
               `https://photon.komoot.io/api/?q=${encodeURIComponent(
                 term
-              )}&lat=${lat}&lon=${lng}&limit=6`
+              )}&lat=${biasLat}&lon=${biasLng}&limit=6`,
+              4000,
+              controller.signal
             );
-            if (photonRes.ok) {
-              const photonJson = (await photonRes.json()) as {
-                features?: PhotonFeature[];
-              };
-              const mapped = (photonJson.features ?? [])
-                .filter((f) => {
-                  const c = f.properties.country?.toLowerCase();
-                  return !c || c.includes("indonesia");
-                })
-                .map((f, idx) => ({
-                  place_id: `photon-${f.properties.osm_id ?? idx}-${idx}`,
-                  display_name: formatPhotonLabel(f.properties),
-                  lat: String(f.geometry.coordinates[1]),
-                  lon: String(f.geometry.coordinates[0]),
-                  precision: f.properties.housenumber ? ("house" as const) : ("street" as const),
-                }))
-                .filter((r) => r.display_name.length > 0);
+            if (!photonRes.ok) break;
+            const photonJson = (await photonRes.json()) as {
+              features?: PhotonFeature[];
+            };
+            const mapped = (photonJson.features ?? [])
+              .filter((f) => {
+                const c = f.properties.country?.toLowerCase();
+                return !c || c.includes("indonesia");
+              })
+              .map((f, idx) => ({
+                place_id: `photon-${f.properties.osm_id ?? idx}-${idx}`,
+                display_name: formatPhotonLabel(f.properties),
+                lat: String(f.geometry.coordinates[1]),
+                lon: String(f.geometry.coordinates[0]),
+                precision: f.properties.housenumber ? ("house" as const) : ("street" as const),
+              }))
+              .filter((r) => r.display_name.length > 0);
 
-              if (mapped.length > 0) {
-                results = mapped;
-                break;
-              }
+            if (mapped.length > 0) {
+              results = mapped;
+              break;
             }
           } catch {
-            // fallback to Nominatim
+            // Photon timeout / blocked — langsung lanjut ke Nominatim
+            break;
           }
         }
 
-        // 2. Fallback to Nominatim if Photon returned nothing
-        if (results.length === 0) {
+        // 2. Fallback to Nominatim if Photon returned nothing or timed out
+        if (results.length === 0 && !cancelled) {
           for (const term of searchTerms) {
-            const nomRes = await fetch(
-              `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=id&limit=5&accept-language=id&q=${encodeURIComponent(
-                term
-              )}`
-            );
-            if (nomRes.ok) {
+            if (cancelled) break;
+            try {
+              const nomRes = await fetchWithTimeout(
+                `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=id&limit=5&accept-language=id&q=${encodeURIComponent(
+                  term
+                )}`,
+                4500,
+                controller.signal
+              );
+              if (!nomRes.ok) break;
               const nomData = (await nomRes.json()) as NominatimResult[];
               if (nomData.length > 0) {
                 results = nomData.map((item) => ({
@@ -386,7 +424,48 @@ export function MapPicker({
                 }));
                 break;
               }
+            } catch {
+              break;
             }
+          }
+        }
+
+        // 3. Fallback terakhir: Supabase Edge Function `geocode` (server-side, lolos blokir/CORS browser)
+        if (results.length === 0 && !cancelled) {
+          try {
+            const edgePromise = supabase.functions.invoke("geocode", {
+              body: { query: q, lat: biasLat, lng: biasLng },
+            });
+            const timeoutPromise = new Promise<{ data: null; error: Error }>(
+              (resolve) =>
+                setTimeout(
+                  () => resolve({ data: null, error: new Error("timeout") }),
+                  5000
+                )
+            );
+            const { data, error } = await Promise.race([
+              edgePromise,
+              timeoutPromise,
+            ]);
+            const geo = !error ? (data as GeocodeFunctionResult | null) : null;
+            if (
+              geo &&
+              typeof geo.lat === "number" &&
+              typeof geo.lng === "number" &&
+              geo.address
+            ) {
+              results = [
+                {
+                  place_id: `edge-${geo.lat}-${geo.lng}`,
+                  display_name: geo.address,
+                  lat: String(geo.lat),
+                  lon: String(geo.lng),
+                  precision: geo.precision === "house" ? "house" : "street",
+                },
+              ];
+            }
+          } catch {
+            // abaikan jika Edge Function tidak tersedia
           }
         }
 
@@ -396,7 +475,11 @@ export function MapPicker({
           setHasSearched(true);
         }
       } catch {
-        // ignore network errors during typing
+        if (!cancelled) {
+          setSuggestions([]);
+          setShowDropdown(true);
+          setHasSearched(true);
+        }
       } finally {
         if (!cancelled) setSearching(false);
       }
@@ -404,9 +487,11 @@ export function MapPicker({
 
     return () => {
       cancelled = true;
+      controller.abort();
       clearTimeout(timer);
+      setSearching(false);
     };
-  }, [searchQuery, lat, lng]);
+  }, [searchQuery]);
 
   const handleApplyPastedText = (raw: string) => {
     const coords = extractCoords(raw);
@@ -530,6 +615,22 @@ export function MapPicker({
               placeholder="Cari nama jalan, gedung, atau area..."
               className="w-full bg-transparent border-0 p-0 font-body text-body-sm text-light-on-surface focus:outline-none"
             />
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery("");
+                  setSuggestions([]);
+                  setShowDropdown(false);
+                  setHasSearched(false);
+                  setSearching(false);
+                }}
+                aria-label="Hapus pencarian"
+                className="text-light-on-surface-variant hover:text-ink cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            ) : null}
           </label>
           <button
             type="button"

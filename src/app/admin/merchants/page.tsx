@@ -18,6 +18,8 @@ import {
   Copy,
   Check,
   Wand2,
+  Image as ImageIcon,
+  Camera,
 } from "lucide-react";
 import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
 import { useAuth } from "@/lib/store/auth-context";
@@ -31,6 +33,7 @@ import {
   getMerchantsWithBranches,
   updateBranch,
   updateMerchant,
+  uploadAdminMerchantAsset,
   type MerchantOwnerCandidate,
   type MerchantWithBranches,
 } from "@/lib/supabase/queries/admin";
@@ -92,6 +95,10 @@ export default function AdminMerchantsPage() {
   const [copiedCreds, setCopiedCreds] = useState(false);
   const [mName, setMName] = useState("");
   const [mDesc, setMDesc] = useState("");
+  const [createLogoFile, setCreateLogoFile] = useState<File | null>(null);
+  const [createLogoPreview, setCreateLogoPreview] = useState<string | null>(null);
+  const [createBannerFile, setCreateBannerFile] = useState<File | null>(null);
+  const [createBannerPreview, setCreateBannerPreview] = useState<string | null>(null);
   const [bName, setBName] = useState("Pusat");
   const [bPhone, setBPhone] = useState("");
   const [bAddress, setBAddress] = useState("");
@@ -100,6 +107,16 @@ export default function AdminMerchantsPage() {
   const [bLng, setBLng] = useState(106.8131);
   const [bOpen, setBOpen] = useState("08:00");
   const [bClose, setBClose] = useState("22:00");
+
+  // Edit Merchant Profile & Banner Modal
+  const [profileTarget, setProfileTarget] =
+    useState<MerchantWithBranches | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editDesc, setEditDesc] = useState("");
+  const [editLogoUrl, setEditLogoUrl] = useState<string | null>(null);
+  const [editBannerUrl, setEditBannerUrl] = useState<string | null>(null);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [uploadingBanner, setUploadingBanner] = useState(false);
 
   // Add Branch Modal
   const [branchTarget, setBranchTarget] =
@@ -115,6 +132,16 @@ export default function AdminMerchantsPage() {
       setShowOwnerPassword(false);
       setMName("");
       setMDesc("");
+      setCreateLogoFile(null);
+      setCreateLogoPreview((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+      setCreateBannerFile(null);
+      setCreateBannerPreview((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
       setBName(defaultBranchName);
       setBPhone("");
       setBAddress("");
@@ -127,6 +154,74 @@ export default function AdminMerchantsPage() {
     },
     [user?.id]
   );
+
+  const openProfileModal = (merchant: MerchantWithBranches) => {
+    setShowCreateModal(false);
+    setBranchTarget(null);
+    setModalError(null);
+    setProfileTarget(merchant);
+    setEditName(merchant.name);
+    setEditDesc(merchant.description ?? "");
+    setEditLogoUrl(merchant.logo_url ?? null);
+    setEditBannerUrl(merchant.banner_url ?? null);
+  };
+
+  const handleUploadProfileAsset = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    kind: "logo" | "banner"
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file || !profileTarget) return;
+    setModalError(null);
+    if (kind === "logo") setUploadingLogo(true);
+    else setUploadingBanner(true);
+
+    try {
+      const publicUrl = await uploadAdminMerchantAsset(
+        file,
+        profileTarget.id,
+        kind
+      );
+      if (kind === "logo") {
+        setEditLogoUrl(publicUrl);
+        await updateMerchant(profileTarget.id, { logo_url: publicUrl });
+      } else {
+        setEditBannerUrl(publicUrl);
+        await updateMerchant(profileTarget.id, { banner_url: publicUrl });
+      }
+      await loadData();
+    } catch (err) {
+      setModalError(
+        err instanceof Error ? err.message : "Gagal mengunggah gambar warung."
+      );
+    } finally {
+      if (kind === "logo") setUploadingLogo(false);
+      else setUploadingBanner(false);
+    }
+  };
+
+  const handleSaveProfileModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profileTarget) return;
+    setSubmitting(true);
+    setModalError(null);
+    try {
+      await updateMerchant(profileTarget.id, {
+        name: editName.trim(),
+        description: editDesc.trim() || null,
+        logo_url: editLogoUrl,
+        banner_url: editBannerUrl,
+      });
+      setProfileTarget(null);
+      await loadData();
+    } catch (err) {
+      setModalError(
+        err instanceof Error ? err.message : "Gagal menyimpan profil warung."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const openCreateModal = () => {
     setBranchTarget(null);
@@ -207,7 +302,7 @@ export default function AdminMerchantsPage() {
         throw new Error("Akun pemilik warung belum dipilih.");
       }
 
-      await createMerchantWithBranch({
+      const createdMerchant = await createMerchantWithBranch({
         owner_id: resolvedOwnerId,
         name: mName.trim(),
         slug: `${toSlug(mName)}-${Date.now().toString().slice(-4)}`,
@@ -221,6 +316,26 @@ export default function AdminMerchantsPage() {
         open_time: bOpen,
         close_time: bClose,
       });
+
+      if (createdMerchant?.id && (createLogoFile || createBannerFile)) {
+        const assetUpdates: { logo_url?: string; banner_url?: string } = {};
+        if (createLogoFile) {
+          assetUpdates.logo_url = await uploadAdminMerchantAsset(
+            createLogoFile,
+            createdMerchant.id,
+            "logo"
+          );
+        }
+        if (createBannerFile) {
+          assetUpdates.banner_url = await uploadAdminMerchantAsset(
+            createBannerFile,
+            createdMerchant.id,
+            "banner"
+          );
+        }
+        await updateMerchant(createdMerchant.id, assetUpdates);
+      }
+
       setShowCreateModal(false);
       if (newAccountCreds) {
         setCreatedCredentials(newAccountCreds);
@@ -448,33 +563,60 @@ export default function AdminMerchantsPage() {
           {merchants.map((w) => (
             <article
               key={w.id}
-              className="rounded-2xl bg-white border border-slate-200 p-5 flex flex-col gap-4 justify-between"
+              className="rounded-2xl bg-white border border-slate-200 overflow-hidden flex flex-col justify-between"
             >
-              <div className="flex flex-col gap-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 flex items-center gap-1.5">
-                      <Store className="w-4 h-4 text-orange-500 shrink-0" />
-                      {w.name}
-                    </h2>
-                    <p className="text-xs text-slate-500 font-mono">
-                      /{w.slug}
-                    </p>
-                  </div>
+              <div className="flex flex-col">
+                {/* Banner preview */}
+                <div className="relative h-24 bg-slate-100 border-b border-slate-100">
+                  {w.banner_url ? (
+                    <img
+                      src={w.banner_url}
+                      alt={`Banner ${w.name}`}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
+                      <ImageIcon className="w-4 h-4" />
+                      <span>Belum ada banner</span>
+                    </div>
+                  )}
                   <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold shrink-0 ${
+                    className={`absolute top-2.5 right-2.5 rounded-full px-2.5 py-0.5 text-xs font-semibold shadow-xs ${
                       w.is_active
-                        ? "bg-emerald-50 text-emerald-700"
-                        : "bg-slate-100 text-slate-600"
+                        ? "bg-emerald-50/95 text-emerald-700"
+                        : "bg-slate-100/95 text-slate-600"
                     }`}
                   >
                     {w.is_active ? "Aktif" : "Nonaktif"}
                   </span>
                 </div>
 
-                {w.description ? (
-                  <p className="text-xs text-slate-600">{w.description}</p>
-                ) : null}
+                <div className="p-5 flex flex-col gap-3">
+                  <div className="flex items-start gap-3">
+                    {w.logo_url ? (
+                      <img
+                        src={w.logo_url}
+                        alt={w.name}
+                        className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-11 h-11 rounded-xl bg-orange-50 border border-orange-100 text-orange-500 flex items-center justify-center shrink-0">
+                        <Store className="w-5 h-5" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <h2 className="text-base font-bold text-slate-900 truncate">
+                        {w.name}
+                      </h2>
+                      <p className="text-xs text-slate-500 font-mono truncate">
+                        /{w.slug}
+                      </p>
+                    </div>
+                  </div>
+
+                  {w.description ? (
+                    <p className="text-xs text-slate-600">{w.description}</p>
+                  ) : null}
 
                 {/* Branches list */}
                 <div className="flex flex-col gap-2 pt-2 border-t border-slate-100">
@@ -544,9 +686,18 @@ export default function AdminMerchantsPage() {
                     </div>
                   ))}
                 </div>
+                </div>
               </div>
 
-              <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+              <div className="flex flex-wrap items-center gap-2 px-5 pb-5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => openProfileModal(w)}
+                  className="inline-flex items-center justify-center gap-1 rounded-xl border border-orange-200 bg-orange-50 text-orange-700 px-3 py-2 text-xs font-semibold hover:bg-orange-100 cursor-pointer"
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  Profil &amp; Banner
+                </button>
                 <button
                   type="button"
                   disabled={busyId === w.id}
@@ -761,6 +912,80 @@ export default function AdminMerchantsPage() {
                 className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
               />
             </label>
+
+            {/* Opsional: Foto Profil/Logo & Banner Warung */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-semibold text-slate-700">
+                  Logo / Foto Profil (Opsional)
+                </span>
+                <label className="rounded-xl border border-dashed border-slate-300 bg-white p-2.5 flex items-center gap-2.5 cursor-pointer hover:border-slate-400">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      if (createLogoPreview) URL.revokeObjectURL(createLogoPreview);
+                      setCreateLogoFile(f);
+                      setCreateLogoPreview(URL.createObjectURL(f));
+                    }}
+                    className="sr-only"
+                  />
+                  {createLogoPreview ? (
+                    <img
+                      src={createLogoPreview}
+                      alt="Preview logo"
+                      className="w-10 h-10 rounded-lg object-cover shrink-0"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-lg bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">
+                      <Camera className="w-4 h-4" />
+                    </div>
+                  )}
+                  <span className="text-xs text-slate-600 truncate">
+                    {createLogoFile ? createLogoFile.name : "Pilih foto logo..."}
+                  </span>
+                </label>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-semibold text-slate-700">
+                  Banner Warung (Opsional)
+                </span>
+                <label className="rounded-xl border border-dashed border-slate-300 bg-white p-2.5 flex items-center gap-2.5 cursor-pointer hover:border-slate-400">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      if (createBannerPreview)
+                        URL.revokeObjectURL(createBannerPreview);
+                      setCreateBannerFile(f);
+                      setCreateBannerPreview(URL.createObjectURL(f));
+                    }}
+                    className="sr-only"
+                  />
+                  {createBannerPreview ? (
+                    <img
+                      src={createBannerPreview}
+                      alt="Preview banner"
+                      className="w-14 h-10 rounded-lg object-cover shrink-0"
+                    />
+                  ) : (
+                    <div className="w-14 h-10 rounded-lg bg-slate-100 flex items-center justify-center text-slate-400 shrink-0">
+                      <ImageIcon className="w-4 h-4" />
+                    </div>
+                  )}
+                  <span className="text-xs text-slate-600 truncate">
+                    {createBannerFile
+                      ? createBannerFile.name
+                      : "Pilih foto banner..."}
+                  </span>
+                </label>
+              </div>
+            </div>
 
             <div className="grid grid-cols-2 gap-3">
               <label className="flex flex-col gap-1">
@@ -1010,6 +1235,178 @@ export default function AdminMerchantsPage() {
               className="rounded-xl bg-slate-900 text-white py-2.5 text-sm font-semibold hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
             >
               {submitting ? "Menyimpan..." : "Simpan Cabang"}
+            </button>
+          </form>
+        </div>
+      ) : null}
+
+      {/* Modal Edit Profil, Logo & Banner Warung */}
+      {profileTarget ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveProfileModal}
+            className="bg-white rounded-2xl max-w-lg w-full p-6 flex flex-col gap-4 max-h-[90vh] overflow-y-auto shadow-xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Profil, Logo &amp; Banner Warung
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Bantu melengkapi tampilan visual untuk{" "}
+                  <strong>{profileTarget.name}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileTarget(null);
+                  setModalError(null);
+                }}
+                className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {modalError ? (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2.5 text-xs">
+                {modalError}
+              </div>
+            ) : null}
+
+            {/* Banner Warung */}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700">
+                  Banner Warung (16:9)
+                </span>
+                {editBannerUrl ? (
+                  <button
+                    type="button"
+                    onClick={() => setEditBannerUrl(null)}
+                    className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                  >
+                    Hapus Banner
+                  </button>
+                ) : null}
+              </div>
+              <div className="relative h-36 rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+                {editBannerUrl ? (
+                  <img
+                    src={editBannerUrl}
+                    alt="Banner warung"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-xs text-slate-400">
+                    <ImageIcon className="w-6 h-6" />
+                    <span>Belum ada banner warung</span>
+                  </div>
+                )}
+                <label className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-full bg-slate-900/90 text-white px-3 py-1.5 text-xs font-semibold cursor-pointer hover:bg-slate-900">
+                  {uploadingBanner ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Camera className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {uploadingBanner ? "Mengunggah..." : "Unggah Banner"}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingBanner}
+                    onChange={(e) => handleUploadProfileAsset(e, "banner")}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* Logo / Foto Profil Warung */}
+            <div className="flex items-center gap-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              {editLogoUrl ? (
+                <img
+                  src={editLogoUrl}
+                  alt="Logo warung"
+                  className="w-16 h-16 rounded-2xl object-cover border border-slate-200 shrink-0"
+                />
+              ) : (
+                <div className="w-16 h-16 rounded-2xl bg-orange-100 text-orange-600 flex items-center justify-center shrink-0">
+                  <Store className="w-7 h-7" />
+                </div>
+              )}
+              <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                <span className="text-xs font-semibold text-slate-800">
+                  Foto Profil / Logo Warung
+                </span>
+                <p className="text-[11px] text-slate-500">
+                  Otomatis dikompres maks. 450 KB. Disarankan rasio 1:1.
+                </p>
+                <div className="flex items-center gap-2 pt-0.5">
+                  <label className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 text-white px-3 py-1.5 text-xs font-semibold cursor-pointer hover:bg-slate-800">
+                    {uploadingLogo ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Camera className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {uploadingLogo ? "Mengunggah..." : "Unggah Logo"}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingLogo}
+                      onChange={(e) => handleUploadProfileAsset(e, "logo")}
+                      className="sr-only"
+                    />
+                  </label>
+                  {editLogoUrl ? (
+                    <button
+                      type="button"
+                      onClick={() => setEditLogoUrl(null)}
+                      className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Hapus
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-semibold text-slate-700">
+                Nama Warung / Brand
+              </span>
+              <input
+                type="text"
+                required
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-semibold text-slate-700">
+                Deskripsi Singkat
+              </span>
+              <textarea
+                rows={2}
+                value={editDesc}
+                onChange={(e) => setEditDesc(e.target.value)}
+                placeholder="Ceritakan menu andalan warung..."
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
+            </label>
+
+            <button
+              type="submit"
+              disabled={submitting || uploadingLogo || uploadingBanner}
+              className="rounded-xl bg-orange-500 text-white py-2.5 text-sm font-semibold hover:bg-orange-600 disabled:opacity-60 cursor-pointer"
+            >
+              {submitting ? "Menyimpan..." : "Simpan Profil & Banner"}
             </button>
           </form>
         </div>

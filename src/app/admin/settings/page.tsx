@@ -42,6 +42,7 @@ export default function AdminSettingsPage() {
   const [uploadingQris, setUploadingQris] = useState(false);
   const [foodEnabled, setFoodEnabled] = useState(true);
   const [rideEnabled, setRideEnabled] = useState(false);
+  const [requireOnlineDriver, setRequireOnlineDriver] = useState(true);
 
   useEffect(() => {
     if (!adminReady) return;
@@ -62,6 +63,7 @@ export default function AdminSettingsPage() {
         setQrisOwnerName(data.qris_owner_name ?? "");
         setFoodEnabled(data.service_food_active);
         setRideEnabled(data.service_ride_active);
+        setRequireOnlineDriver(data.require_online_driver ?? true);
       })
       .catch((err) => {
         if (!active) return;
@@ -163,6 +165,7 @@ export default function AdminSettingsPage() {
         qris_owner_name: qrisOwnerName.trim() || null,
         service_food_active: foodEnabled,
         service_ride_active: rideEnabled,
+        require_online_driver: requireOnlineDriver,
       });
       setFeedback({
         type: "success",
@@ -400,6 +403,33 @@ export default function AdminSettingsPage() {
                 }`}
               >
                 {rideEnabled ? "Aktif" : "Coming Soon"}
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                  <Bike className="w-5 h-5" />
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">
+                    Wajib Ada Kurir Online
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Cegah pesanan baru masuk jika belum ada kurir aktif &amp; online
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRequireOnlineDriver((v) => !v)}
+                className={`rounded-full px-3.5 py-1 text-xs font-semibold cursor-pointer shrink-0 ${
+                  requireOnlineDriver
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "bg-slate-100 text-slate-600"
+                }`}
+              >
+                {requireOnlineDriver ? "Aktif" : "Nonaktif"}
               </button>
             </div>
 

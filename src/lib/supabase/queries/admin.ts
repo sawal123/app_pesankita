@@ -314,7 +314,12 @@ export async function createBranch(input: {
 
 export async function updateMerchant(
   id: string,
-  payload: Partial<Pick<Merchant, "name" | "slug" | "description" | "is_active">>
+  payload: Partial<
+    Pick<
+      Merchant,
+      "name" | "slug" | "description" | "is_active" | "logo_url" | "banner_url"
+    >
+  >
 ) {
   const { error } = await supabase
     .from("merchants")
@@ -322,6 +327,28 @@ export async function updateMerchant(
     .eq("id", id);
 
   if (error) throw error;
+}
+
+export async function uploadAdminMerchantAsset(
+  file: File,
+  merchantId: string,
+  kind: "logo" | "banner"
+): Promise<string> {
+  const maxWidth = kind === "banner" ? 1280 : 512;
+  const compressed = await compressImage(file, 450, maxWidth);
+  const path = `merchants/${merchantId}/${kind}-${Date.now()}.jpg`;
+
+  const { error: uploadError } = await supabase.storage
+    .from("menu-images")
+    .upload(path, compressed, {
+      contentType: "image/jpeg",
+      upsert: true,
+    });
+
+  if (uploadError) throw uploadError;
+
+  const { data } = supabase.storage.from("menu-images").getPublicUrl(path);
+  return data.publicUrl;
 }
 
 export async function deleteMerchant(id: string) {

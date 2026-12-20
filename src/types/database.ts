@@ -96,6 +96,14 @@ export interface Menu {
   created_at: string;
 }
 
+export interface MerchantCategory {
+  id: string;
+  merchant_id: string;
+  name: string;
+  sort_order: number;
+  created_at: string;
+}
+
 export interface Order {
   id: string;
   order_code: string;
@@ -150,6 +158,7 @@ export interface PlatformSettings {
   qris_owner_name: string | null;
   service_food_active: boolean;
   service_ride_active: boolean;
+  require_online_driver?: boolean;
 }
 
 export interface DriverWalletLog {

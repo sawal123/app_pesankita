@@ -3,25 +3,19 @@
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Camera, Loader2, Save, Trash2 } from "lucide-react";
+import { ArrowLeft, Camera, Loader2, Plus, Save, Trash2 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { MerchantStateGate } from "@/components/merchant/MerchantStateGate";
 import { useMerchantContext } from "@/lib/store/use-merchant-context";
 import {
+  createMerchantCategory,
+  DEFAULT_MENU_CATEGORIES,
   deleteMenu,
   getMenuById,
+  getMerchantCategories,
   updateMenu,
   uploadMenuImage,
 } from "@/lib/supabase/queries/merchant";
-
-const CATEGORIES = [
-  "Nasi & Ayam",
-  "Bakmi",
-  "Minuman",
-  "Camilan",
-  "Aneka Sambal",
-  "Lainnya",
-];
 
 function EditMenuContent() {
   const searchParams = useSearchParams();
@@ -31,14 +25,22 @@ function EditMenuContent() {
     user,
     loading: ctxLoading,
     error: ctxError,
+    activeMerchant,
     activeBranch,
     reloadMerchants,
   } = useMerchantContext();
 
+  const [categoryOptions, setCategoryOptions] = useState<string[]>(
+    DEFAULT_MENU_CATEGORIES
+  );
+  const [addingCat, setAddingCat] = useState(false);
+  const [newCatInput, setNewCatInput] = useState("");
+  const [savingCat, setSavingCat] = useState(false);
+
   const [loadingMenu, setLoadingMenu] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [name, setName] = useState("");
-  const [category, setCategory] = useState(CATEGORIES[0]);
+  const [category, setCategory] = useState(DEFAULT_MENU_CATEGORIES[0]);
   const [price, setPrice] = useState("");
   const [description, setDescription] = useState("");
   const [isAvailable, setIsAvailable] = useState(true);
@@ -49,6 +51,45 @@ function EditMenuContent() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!activeMerchant) return;
+    let active = true;
+    getMerchantCategories(activeMerchant.id)
+      .then((list) => {
+        if (!active || list.length === 0) return;
+        setCategoryOptions(list.map((c) => c.name));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [activeMerchant]);
+
+  const handleQuickAddCategory = async () => {
+    if (!activeMerchant || !newCatInput.trim()) return;
+    setSavingCat(true);
+    setErrorMsg(null);
+    try {
+      const created = await createMerchantCategory(
+        activeMerchant.id,
+        newCatInput.trim(),
+        categoryOptions.length
+      );
+      setCategoryOptions((prev) =>
+        prev.includes(created.name) ? prev : [...prev, created.name]
+      );
+      setCategory(created.name);
+      setNewCatInput("");
+      setAddingCat(false);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal menambah kategori."
+      );
+    } finally {
+      setSavingCat(false);
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -298,25 +339,54 @@ function EditMenuContent() {
             />
           </label>
 
-          <label className="flex flex-col gap-1.5">
-            <span className="font-label text-label-md text-light-on-surface">
-              Kategori
-            </span>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <span className="font-label text-label-md text-light-on-surface">
+                Kategori
+              </span>
+              <button
+                type="button"
+                onClick={() => setAddingCat((v) => !v)}
+                className="inline-flex items-center gap-1 font-label text-label-sm text-light-primary cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {addingCat ? "Batal" : "Kategori Baru"}
+              </button>
+            </div>
+            {addingCat ? (
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={newCatInput}
+                  onChange={(e) => setNewCatInput(e.target.value)}
+                  placeholder="Contoh: Kopi Susu, Paket Hemat..."
+                  className="flex-1 min-w-0 rounded-xl bg-light-surface-container-low border border-ink px-gutter-md py-2.5 font-body text-body-sm focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={savingCat || !newCatInput.trim()}
+                  onClick={handleQuickAddCategory}
+                  className="rounded-xl bg-brand-gold text-on-brand-gold px-3.5 py-2.5 font-label text-label-sm cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  {savingCat ? "..." : "Simpan"}
+                </button>
+              </div>
+            ) : null}
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-gutter-md py-gutter-md font-body text-body-md focus:border-ink focus:outline-none"
             >
-              {!CATEGORIES.includes(category) ? (
+              {!categoryOptions.includes(category) ? (
                 <option value={category}>{category}</option>
               ) : null}
-              {CATEGORIES.map((cat) => (
+              {categoryOptions.map((cat) => (
                 <option key={cat} value={cat}>
                   {cat}
                 </option>
               ))}
             </select>
-          </label>
+          </div>
 
           <label className="flex flex-col gap-1.5">
             <span className="font-label text-label-md text-light-on-surface">

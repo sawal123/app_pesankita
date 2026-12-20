@@ -4,11 +4,21 @@ import type {
   Menu,
   Merchant,
   MerchantBranch,
+  MerchantCategory,
   MerchantPromo,
   Order,
   OrderItem,
   PromoDiscountType,
 } from "@/types/database";
+
+export const DEFAULT_MENU_CATEGORIES = [
+  "Nasi & Ayam",
+  "Bakmi",
+  "Minuman",
+  "Camilan",
+  "Aneka Sambal",
+  "Lainnya",
+];
 
 export interface MerchantWithBranches extends Merchant {
   merchant_branches: MerchantBranch[];
@@ -458,4 +468,99 @@ export async function getMerchantReport(
     completedCount: currentRows.filter((r) => r.status === "completed").length,
     topMenus,
   };
+}
+
+// ============================================================================
+// MASTER KATEGORI MENU MERCHANT
+// ============================================================================
+export async function getMerchantCategories(
+  merchantId: string
+): Promise<MerchantCategory[]> {
+  const { data, error } = await supabase
+    .from("merchant_categories")
+    .select("*")
+    .eq("merchant_id", merchantId)
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true });
+
+  if (error) throw error;
+  return (data ?? []) as MerchantCategory[];
+}
+
+export async function createMerchantCategory(
+  merchantId: string,
+  name: string,
+  sortOrder = 0
+): Promise<MerchantCategory> {
+  const cleanName = name.trim();
+  if (!cleanName) {
+    throw new Error("Nama kategori tidak boleh kosong.");
+  }
+
+  const { data, error } = await supabase
+    .from("merchant_categories")
+    .insert({
+      merchant_id: merchantId,
+      name: cleanName,
+      sort_order: sortOrder,
+    })
+    .select("*")
+    .single();
+
+  if (error) {
+    if (error.code === "23505") {
+      throw new Error(`Kategori "${cleanName}" sudah ada.`);
+    }
+    throw error;
+  }
+  return data as MerchantCategory;
+}
+
+export async function updateMerchantCategory(
+  categoryId: string,
+  newName: string,
+  options?: { oldName?: string; branchIds?: string[] }
+): Promise<MerchantCategory> {
+  const cleanName = newName.trim();
+  if (!cleanName) {
+    throw new Error("Nama kategori tidak boleh kosong.");
+  }
+
+  const { data, error } = await supabase
+    .from("merchant_categories")
+    .update({ name: cleanName })
+    .eq("id", categoryId)
+    .select("*")
+    .single();
+
+  if (error) {
+    if (error.code === "23505") {
+      throw new Error(`Kategori "${cleanName}" sudah ada.`);
+    }
+    throw error;
+  }
+
+  // Sinkronkan nama kategori pada menu yang sudah ada jika berubah
+  if (
+    options?.oldName &&
+    options.oldName !== cleanName &&
+    options.branchIds &&
+    options.branchIds.length > 0
+  ) {
+    await supabase
+      .from("menus")
+      .update({ category: cleanName })
+      .in("branch_id", options.branchIds)
+      .eq("category", options.oldName);
+  }
+
+  return data as MerchantCategory;
+}
+
+export async function deleteMerchantCategory(categoryId: string): Promise<void> {
+  const { error } = await supabase
+    .from("merchant_categories")
+    .delete()
+    .eq("id", categoryId);
+  if (error) throw error;
 }

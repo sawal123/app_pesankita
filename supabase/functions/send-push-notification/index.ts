@@ -27,6 +27,7 @@ interface PushTarget {
   title: string;
   body: string;
   route: string;
+  urgent?: boolean;
 }
 
 function base64UrlEncode(data: Uint8Array | string): string {
@@ -107,8 +108,44 @@ async function sendFcmMessage(
   title: string,
   body: string,
   route: string,
-  orderId: string
+  orderId: string,
+  urgent = false
 ): Promise<{ ok: boolean; unregistered?: boolean; error?: string }> {
+  // Untuk notifikasi mendesak (Warung & Driver): kirim data-only high priority
+  // agar Android selalu memanggil KitaPesanMessagingService.onMessageReceived()
+  // dan memutar dering jalur ALARM walau HP dalam mode senyap/background.
+  const messagePayload = urgent
+    ? {
+        token: deviceToken,
+        data: {
+          title,
+          body,
+          route,
+          order_id: orderId,
+          urgent: "true",
+        },
+        android: {
+          priority: "high",
+        },
+      }
+    : {
+        token: deviceToken,
+        notification: { title, body },
+        data: {
+          route,
+          order_id: orderId,
+          urgent: "false",
+        },
+        android: {
+          priority: "high",
+          notification: {
+            channel_id: "orders",
+            sound: "default",
+            default_vibrate_timings: true,
+          },
+        },
+      };
+
   const res = await fetch(
     `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`,
     {
@@ -118,22 +155,7 @@ async function sendFcmMessage(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        message: {
-          token: deviceToken,
-          notification: { title, body },
-          data: {
-            route,
-            order_id: orderId,
-          },
-          android: {
-            priority: "high",
-            notification: {
-              channel_id: "orders",
-              sound: "default",
-              default_vibrate_timings: true,
-            },
-          },
-        },
+        message: messagePayload,
       }),
     }
   );
@@ -207,6 +229,7 @@ Deno.serve(async (req) => {
         title: "Pesanan Baru Masuk!",
         body: `Pesanan ${payload.order_code} menunggu konfirmasi warung.`,
         route: "/merchant",
+        urgent: true,
       });
     }
   }
@@ -245,6 +268,7 @@ Deno.serve(async (req) => {
         title: "Order Baru Siap Diambil!",
         body: `Pesanan ${payload.order_code} sudah siap diambil. Tap untuk buka & klaim order.`,
         route: "/driver",
+        urgent: true,
       });
     }
   }
@@ -274,6 +298,7 @@ Deno.serve(async (req) => {
         title: "Pesanan Ditugaskan ke Anda!",
         body: `Segera proses pesanan ${payload.order_code} di menu Pengantaran Aktif.`,
         route: "/driver/active",
+        urgent: true,
       });
     }
   }
@@ -355,7 +380,8 @@ Deno.serve(async (req) => {
         target.title,
         target.body,
         target.route,
-        payload.order_id
+        payload.order_id,
+        Boolean(target.urgent)
       );
       if (result.ok) {
         sentCount++;

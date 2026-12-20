@@ -357,8 +357,19 @@ export async function createCustomerOrder(input: {
     p_items: input.items,
   });
 
-  if (error) throw error;
+  if (error) {
+    throw new Error(error.message || "Gagal membuat pesanan.");
+  }
   return data as Order;
+}
+
+export async function getAvailableDriverCount(): Promise<number> {
+  const { data, error } = await supabase.rpc("get_available_driver_count");
+  if (error) {
+    // Jika RPC belum tersedia, kembalikan -1 agar tidak salah memblokir UI
+    return -1;
+  }
+  return Number(data ?? 0);
 }
 
 export async function getCustomerOrders(

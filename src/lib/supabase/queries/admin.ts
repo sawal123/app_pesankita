@@ -519,3 +519,165 @@ export async function getAdminDashboardStats() {
     pendingDrivers,
   };
 }
+
+// ============================================================================
+// CREATE MERCHANT OWNER ACCOUNT (EDGE FUNCTION)
+// ============================================================================
+export async function createMerchantOwnerAccount(input: {
+  email: string;
+  password: string;
+  full_name: string;
+  phone?: string;
+}): Promise<{ user_id: string; email: string; full_name: string }> {
+  const { data, error } = await supabase.functions.invoke(
+    "admin-create-merchant-owner",
+    {
+      body: {
+        email: input.email.trim().toLowerCase(),
+        password: input.password,
+        full_name: input.full_name.trim(),
+        phone: input.phone?.trim() || undefined,
+      },
+    }
+  );
+
+  if (error) {
+    // Ekstrak pesan error JSON dari Response Edge Function jika tersedia
+    let message = error.message || "Gagal membuat akun pemilik warung.";
+    const ctx = (error as { context?: Response }).context;
+    if (ctx && typeof ctx.json === "function") {
+      try {
+        const body = (await ctx.json()) as { error?: string };
+        if (body?.error) message = body.error;
+      } catch {
+        // abaikan jika body bukan JSON
+      }
+    }
+    throw new Error(message);
+  }
+
+  const result = data as {
+    user_id?: string;
+    email?: string;
+    full_name?: string;
+    error?: string;
+  } | null;
+
+  if (!result?.user_id) {
+    throw new Error(result?.error || "Gagal membuat akun pemilik warung.");
+  }
+
+  return {
+    user_id: result.user_id,
+    email: result.email ?? input.email.trim().toLowerCase(),
+    full_name: result.full_name ?? input.full_name.trim(),
+  };
+}
+
+// ============================================================================
+// USERS MANAGEMENT (/admin/users)
+// ============================================================================
+export interface AdminUserRow {
+  id: string;
+  email: string | null;
+  full_name: string;
+  phone: string | null;
+  is_customer: boolean;
+  is_merchant: boolean;
+  is_driver: boolean;
+  is_admin: boolean;
+  is_blocked: boolean;
+  deleted_at: string | null;
+  created_at: string;
+  last_sign_in_at: string | null;
+  driver_status: string | null;
+  merchant_count: number;
+  order_count: number;
+}
+
+export async function getAdminUsers(): Promise<{
+  users: AdminUserRow[];
+  rpcAvailable: boolean;
+}> {
+  const { data, error } = await supabase.rpc("admin_get_users");
+
+  if (!error) {
+    const rows = (data ?? []) as Array<
+      Omit<AdminUserRow, "merchant_count" | "order_count"> & {
+        merchant_count: number | string;
+        order_count: number | string;
+      }
+    >;
+    return {
+      users: rows.map((r) => ({
+        ...r,
+        merchant_count: Number(r.merchant_count ?? 0),
+        order_count: Number(r.order_count ?? 0),
+      })),
+      rpcAvailable: true,
+    };
+  }
+
+  // Fallback jika migrasi 0017 belum dijalankan di Supabase
+  if (
+    error.code === "PGRST202" ||
+    error.message?.toLowerCase().includes("admin_get_users")
+  ) {
+    const { data: profiles, error: pErr } = await supabase
+      .from("profiles")
+      .select(
+        "id, full_name, phone, is_customer, is_merchant, is_driver, is_admin, is_blocked, deleted_at, created_at"
+      )
+      .order("created_at", { ascending: false });
+
+    if (pErr) throw pErr;
+
+    return {
+      users: (profiles ?? []).map((p) => ({
+        id: p.id,
+        email: null,
+        full_name: p.full_name,
+        phone: p.phone,
+        is_customer: p.is_customer,
+        is_merchant: p.is_merchant,
+        is_driver: p.is_driver,
+        is_admin: p.is_admin,
+        is_blocked: p.is_blocked,
+        deleted_at: p.deleted_at,
+        created_at: p.created_at,
+        last_sign_in_at: null,
+        driver_status: null,
+        merchant_count: 0,
+        order_count: 0,
+      })),
+      rpcAvailable: false,
+    };
+  }
+
+  throw error;
+}
+
+export async function toggleAdminUserBlock(
+  userId: string,
+  isBlocked: boolean
+) {
+  const { error } = await supabase.rpc("admin_toggle_user_block", {
+    p_user_id: userId,
+    p_is_blocked: isBlocked,
+  });
+
+  if (error) {
+    if (
+      error.code === "PGRST202" ||
+      error.message?.toLowerCase().includes("admin_toggle_user_block")
+    ) {
+      const { error: uErr } = await supabase
+        .from("profiles")
+        .update({ is_blocked: isBlocked })
+        .eq("id", userId);
+      if (uErr) throw uErr;
+      return;
+    }
+    throw error;
+  }
+}

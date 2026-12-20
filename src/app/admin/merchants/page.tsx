@@ -11,11 +11,19 @@ import {
   X,
   Phone,
   Clock,
+  Eye,
+  EyeOff,
+  UserPlus,
+  Users,
+  Copy,
+  Check,
+  Wand2,
 } from "lucide-react";
 import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
 import { useAuth } from "@/lib/store/auth-context";
 import {
   createBranch,
+  createMerchantOwnerAccount,
   createMerchantWithBranch,
   deleteBranch,
   deleteMerchant,
@@ -47,6 +55,15 @@ function toSlug(val: string) {
     .replace(/\s+/g, "-");
 }
 
+function generateMerchantPassword(): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+  let out = "KP-";
+  for (let i = 0; i < 6; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
 export default function AdminMerchantsPage() {
   const { user } = useAuth();
   const adminReady = useAdminReady();
@@ -60,7 +77,19 @@ export default function AdminMerchantsPage() {
   // Create Merchant Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [ownerMode, setOwnerMode] = useState<"new" | "existing">("new");
   const [ownerId, setOwnerId] = useState("");
+  const [ownerFullName, setOwnerFullName] = useState("");
+  const [ownerEmail, setOwnerEmail] = useState("");
+  const [ownerPassword, setOwnerPassword] = useState("");
+  const [showOwnerPassword, setShowOwnerPassword] = useState(false);
+  const [createdCredentials, setCreatedCredentials] = useState<{
+    merchantName: string;
+    ownerName: string;
+    email: string;
+    password: string;
+  } | null>(null);
+  const [copiedCreds, setCopiedCreds] = useState(false);
   const [mName, setMName] = useState("");
   const [mDesc, setMDesc] = useState("");
   const [bName, setBName] = useState("Pusat");
@@ -78,7 +107,12 @@ export default function AdminMerchantsPage() {
 
   const resetFormFields = useCallback(
     (defaultBranchName: string) => {
+      setOwnerMode("new");
       setOwnerId(user?.id ?? "");
+      setOwnerFullName("");
+      setOwnerEmail("");
+      setOwnerPassword("");
+      setShowOwnerPassword(false);
       setMName("");
       setMDesc("");
       setBName(defaultBranchName);
@@ -132,11 +166,47 @@ export default function AdminMerchantsPage() {
 
   const handleCreateMerchant = async (e: React.FormEvent) => {
     e.preventDefault();
-    const resolvedOwnerId = ownerId || user?.id;
-    if (!resolvedOwnerId) return;
     setSubmitting(true);
     setModalError(null);
     try {
+      let resolvedOwnerId = ownerId || user?.id;
+      let newAccountCreds: {
+        merchantName: string;
+        ownerName: string;
+        email: string;
+        password: string;
+      } | null = null;
+
+      if (ownerMode === "new") {
+        if (!ownerFullName.trim()) {
+          throw new Error("Nama pemilik warung wajib diisi.");
+        }
+        if (!ownerEmail.trim()) {
+          throw new Error("Email login pemilik warung wajib diisi.");
+        }
+        if (ownerPassword.length < 6) {
+          throw new Error("Kata sandi pemilik warung minimal 6 karakter.");
+        }
+
+        const created = await createMerchantOwnerAccount({
+          full_name: ownerFullName.trim(),
+          email: ownerEmail.trim().toLowerCase(),
+          password: ownerPassword,
+          phone: bPhone.trim() || undefined,
+        });
+        resolvedOwnerId = created.user_id;
+        newAccountCreds = {
+          merchantName: mName.trim(),
+          ownerName: created.full_name,
+          email: created.email,
+          password: ownerPassword,
+        };
+      }
+
+      if (!resolvedOwnerId) {
+        throw new Error("Akun pemilik warung belum dipilih.");
+      }
+
       await createMerchantWithBranch({
         owner_id: resolvedOwnerId,
         name: mName.trim(),
@@ -152,6 +222,10 @@ export default function AdminMerchantsPage() {
         close_time: bClose,
       });
       setShowCreateModal(false);
+      if (newAccountCreds) {
+        setCreatedCredentials(newAccountCreds);
+        setCopiedCreds(false);
+      }
       resetFormFields("Pusat");
       await loadData();
     } catch (err) {
@@ -289,6 +363,64 @@ export default function AdminMerchantsPage() {
         </button>
       }
     >
+      {createdCredentials ? (
+        <div className="rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-950 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex flex-col gap-1 text-sm">
+            <p className="font-bold text-emerald-900">
+              Warung &amp; Akun Pemilik Berhasil Dibuat!
+            </p>
+            <p className="text-emerald-800 text-xs">
+              Bagikan info login ini kepada{" "}
+              <span className="font-semibold">
+                {createdCredentials.ownerName}
+              </span>{" "}
+              ({createdCredentials.merchantName}) untuk masuk ke panel{" "}
+              <span className="font-mono">/merchant</span>:
+            </p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 font-mono text-xs text-emerald-900">
+              <span>
+                Email: <strong>{createdCredentials.email}</strong>
+              </span>
+              <span>
+                Sandi: <strong>{createdCredentials.password}</strong>
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                const text = `Akun Mitra Warung Kita Pesan (${createdCredentials.merchantName})\nEmail: ${createdCredentials.email}\nKata Sandi: ${createdCredentials.password}\nMasuk di: ${window.location.origin}/login`;
+                await navigator.clipboard.writeText(text).catch(() => {});
+                setCopiedCreds(true);
+                setTimeout(() => setCopiedCreds(false), 2500);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 text-white px-3.5 py-2 text-xs font-semibold hover:bg-emerald-800 cursor-pointer"
+            >
+              {copiedCreds ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  Tersalin
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  Salin Info Login
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreatedCredentials(null)}
+              aria-label="Tutup pemberitahuan"
+              className="w-8 h-8 rounded-lg hover:bg-emerald-100 flex items-center justify-center text-emerald-700 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {errorMsg ? (
         <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 text-sm">
           {errorMsg}
@@ -466,28 +598,142 @@ export default function AdminMerchantsPage() {
               </div>
             ) : null}
 
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-semibold text-slate-700">
-                Akun Pemilik Warung
-              </span>
-              <select
-                required
-                value={ownerId}
-                onChange={(e) => setOwnerId(e.target.value)}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
-              >
-                {owners.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.full_name || "Pengguna"}
-                    {o.phone ? ` (${o.phone})` : ""}
-                    {o.id === user?.id ? " — Akun Admin Ini" : ""}
-                  </option>
-                ))}
-              </select>
-              <span className="text-[11px] text-slate-500">
-                Status mitra warung (is_merchant) otomatis diaktifkan untuk akun terpilih.
-              </span>
-            </label>
+            <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700">
+                  Akun Pemilik Warung
+                </span>
+                <div className="inline-flex rounded-lg bg-slate-200/80 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setOwnerMode("new")}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors cursor-pointer ${
+                      ownerMode === "new"
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    Buat Akun Baru
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOwnerMode("existing")}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition-colors cursor-pointer ${
+                      ownerMode === "existing"
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    Akun Sudah Ada
+                  </button>
+                </div>
+              </div>
+
+              {ownerMode === "new" ? (
+                <div className="flex flex-col gap-3">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-semibold text-slate-700">
+                      Nama Lengkap Pemilik
+                    </span>
+                    <input
+                      type="text"
+                      required
+                      value={ownerFullName}
+                      onChange={(e) => setOwnerFullName(e.target.value)}
+                      placeholder="Contoh: Ibu Siti Rahayu"
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    />
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="flex flex-col gap-1">
+                      <span className="text-xs font-semibold text-slate-700">
+                        Email Login Pemilik
+                      </span>
+                      <input
+                        type="email"
+                        required
+                        value={ownerEmail}
+                        onChange={(e) => setOwnerEmail(e.target.value)}
+                        placeholder="warung@contoh.com"
+                        className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-700">
+                          Kata Sandi
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOwnerPassword(generateMerchantPassword());
+                            setShowOwnerPassword(true);
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-600 hover:text-orange-700 cursor-pointer"
+                        >
+                          <Wand2 className="w-3 h-3" />
+                          Acak
+                        </button>
+                      </div>
+                      <div className="relative">
+                        <input
+                          type={showOwnerPassword ? "text" : "password"}
+                          required
+                          minLength={6}
+                          value={ownerPassword}
+                          onChange={(e) => setOwnerPassword(e.target.value)}
+                          placeholder="Min. 6 karakter"
+                          className="w-full rounded-xl border border-slate-200 bg-white pl-3 pr-9 py-2 text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowOwnerPassword((v) => !v)}
+                          aria-label={
+                            showOwnerPassword
+                              ? "Sembunyikan sandi"
+                              : "Tampilkan sandi"
+                          }
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                        >
+                          {showOwnerPassword ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </label>
+                  </div>
+                  <span className="text-[11px] text-slate-500">
+                    Akun langsung aktif (tanpa konfirmasi email) dengan status
+                    mitra warung dan otomatis terhubung ke warung ini.
+                  </span>
+                </div>
+              ) : (
+                <label className="flex flex-col gap-1">
+                  <select
+                    required
+                    value={ownerId}
+                    onChange={(e) => setOwnerId(e.target.value)}
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
+                  >
+                    {owners.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.full_name || "Pengguna"}
+                        {o.phone ? ` (${o.phone})` : ""}
+                        {o.id === user?.id ? " — Akun Admin Ini" : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-[11px] text-slate-500">
+                    Status mitra warung (is_merchant) otomatis diaktifkan untuk
+                    akun terpilih.
+                  </span>
+                </label>
+              )}
+            </div>
 
             <label className="flex flex-col gap-1">
               <span className="text-xs font-semibold text-slate-700">

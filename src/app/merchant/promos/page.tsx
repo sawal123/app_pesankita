@@ -42,21 +42,24 @@ export default function MerchantPromosPage() {
   const [isActive, setIsActive] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
-  const loadPromos = useCallback(async () => {
-    if (!activeBranch) return;
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const data = await getBranchPromos(activeBranch.id);
-      setPromos(data);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memuat daftar promo."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [activeBranch]);
+  const loadPromos = useCallback(
+    async (silent = false) => {
+      if (!activeBranch) return;
+      if (!silent) setLoading(true);
+      setErrorMsg(null);
+      try {
+        const data = await getBranchPromos(activeBranch.id);
+        setPromos(data);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Gagal memuat daftar promo."
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [activeBranch]
+  );
 
   useEffect(() => {
     if (activeBranch) {
@@ -174,7 +177,11 @@ export default function MerchantPromosPage() {
   }
 
   return (
-    <MobileShell className="pb-24">
+    <MobileShell
+      className="pb-24"
+      onRefresh={() => loadPromos(true)}
+      refreshDisabled={modalOpen}
+    >
       <header className="px-page-margin pt-gutter-xl pb-gutter-md border-b border-light-outline-variant bg-light-surface sticky top-0 z-10 flex items-center justify-between">
         <div>
           <h1 className="font-headline text-headline-lg text-light-on-surface">

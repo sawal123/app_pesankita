@@ -12,16 +12,18 @@ import {
   Phone,
   Clock,
 } from "lucide-react";
-import { AdminLayout } from "@/components/admin/AdminLayout";
+import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
 import { useAuth } from "@/lib/store/auth-context";
 import {
   createBranch,
   createMerchantWithBranch,
   deleteBranch,
   deleteMerchant,
+  getMerchantOwnerCandidates,
   getMerchantsWithBranches,
   updateBranch,
   updateMerchant,
+  type MerchantOwnerCandidate,
   type MerchantWithBranches,
 } from "@/lib/supabase/queries/admin";
 
@@ -47,13 +49,18 @@ function toSlug(val: string) {
 
 export default function AdminMerchantsPage() {
   const { user } = useAuth();
+  const adminReady = useAdminReady();
   const [merchants, setMerchants] = useState<MerchantWithBranches[]>([]);
+  const [owners, setOwners] = useState<MerchantOwnerCandidate[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   // Create Merchant Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [ownerId, setOwnerId] = useState("");
   const [mName, setMName] = useState("");
   const [mDesc, setMDesc] = useState("");
   const [bName, setBName] = useState("Pusat");
@@ -69,12 +76,46 @@ export default function AdminMerchantsPage() {
   const [branchTarget, setBranchTarget] =
     useState<MerchantWithBranches | null>(null);
 
+  const resetFormFields = useCallback(
+    (defaultBranchName: string) => {
+      setOwnerId(user?.id ?? "");
+      setMName("");
+      setMDesc("");
+      setBName(defaultBranchName);
+      setBPhone("");
+      setBAddress("");
+      setBDistrict("");
+      setBLat(-6.2607);
+      setBLng(106.8131);
+      setBOpen("08:00");
+      setBClose("22:00");
+      setModalError(null);
+    },
+    [user?.id]
+  );
+
+  const openCreateModal = () => {
+    setBranchTarget(null);
+    resetFormFields("Pusat");
+    setShowCreateModal(true);
+  };
+
+  const openAddBranchModal = (merchant: MerchantWithBranches) => {
+    setShowCreateModal(false);
+    resetFormFields("");
+    setBranchTarget(merchant);
+  };
+
   const loadData = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const data = await getMerchantsWithBranches();
+      const [data, ownerList] = await Promise.all([
+        getMerchantsWithBranches(),
+        getMerchantOwnerCandidates(),
+      ]);
       setMerchants(data);
+      setOwners(ownerList);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Gagal memuat data warung."
@@ -85,17 +126,19 @@ export default function AdminMerchantsPage() {
   }, []);
 
   useEffect(() => {
+    if (!adminReady) return;
     loadData();
-  }, [loadData]);
+  }, [adminReady, loadData]);
 
   const handleCreateMerchant = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user) return;
+    const resolvedOwnerId = ownerId || user?.id;
+    if (!resolvedOwnerId) return;
     setSubmitting(true);
-    setErrorMsg(null);
+    setModalError(null);
     try {
       await createMerchantWithBranch({
-        owner_id: user.id,
+        owner_id: resolvedOwnerId,
         name: mName.trim(),
         slug: `${toSlug(mName)}-${Date.now().toString().slice(-4)}`,
         description: mDesc.trim(),
@@ -109,14 +152,10 @@ export default function AdminMerchantsPage() {
         close_time: bClose,
       });
       setShowCreateModal(false);
-      setMName("");
-      setMDesc("");
-      setBPhone("");
-      setBAddress("");
-      setBDistrict("");
+      resetFormFields("Pusat");
       await loadData();
     } catch (err) {
-      setErrorMsg(
+      setModalError(
         err instanceof Error ? err.message : "Gagal mendaftarkan warung."
       );
     } finally {
@@ -128,7 +167,7 @@ export default function AdminMerchantsPage() {
     e.preventDefault();
     if (!branchTarget) return;
     setSubmitting(true);
-    setErrorMsg(null);
+    setModalError(null);
     try {
       await createBranch({
         merchant_id: branchTarget.id,
@@ -142,17 +181,96 @@ export default function AdminMerchantsPage() {
         close_time: bClose,
       });
       setBranchTarget(null);
-      setBName("Pusat");
-      setBPhone("");
-      setBAddress("");
-      setBDistrict("");
+      resetFormFields("Pusat");
       await loadData();
     } catch (err) {
-      setErrorMsg(
+      setModalError(
         err instanceof Error ? err.message : "Gagal menambah cabang."
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleToggleBranchOpen = async (branchId: string, isOpen: boolean) => {
+    setBusyId(branchId);
+    setErrorMsg(null);
+    try {
+      await updateBranch(branchId, { is_open: !isOpen });
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal mengubah status buka cabang."
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteBranch = async (branchId: string, branchName: string) => {
+    if (!window.confirm(`Hapus cabang "${branchName}"?`)) return;
+    setBusyId(branchId);
+    setErrorMsg(null);
+    try {
+      await deleteBranch(branchId);
+      await loadData();
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Gagal menghapus cabang.";
+      setErrorMsg(
+        msg.includes("foreign key") || msg.includes("orders")
+          ? `Cabang "${branchName}" tidak dapat dihapus karena sudah memiliki riwayat pesanan. Nonaktifkan warung atau tutup cabang sebagai gantinya.`
+          : msg
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleToggleMerchantActive = async (
+    merchantId: string,
+    isActive: boolean
+  ) => {
+    setBusyId(merchantId);
+    setErrorMsg(null);
+    try {
+      await updateMerchant(merchantId, { is_active: !isActive });
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal mengubah status warung."
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteMerchant = async (
+    merchantId: string,
+    merchantName: string
+  ) => {
+    if (
+      !window.confirm(
+        `Hapus warung "${merchantName}" beserta seluruh cabang dan menunya?`
+      )
+    ) {
+      return;
+    }
+    setBusyId(merchantId);
+    setErrorMsg(null);
+    try {
+      await deleteMerchant(merchantId);
+      await loadData();
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Gagal menghapus warung.";
+      setErrorMsg(
+        msg.includes("foreign key") || msg.includes("orders")
+          ? `Warung "${merchantName}" tidak dapat dihapus karena cabangnya sudah memiliki riwayat pesanan. Gunakan tombol Nonaktifkan sebagai gantinya.`
+          : msg
+      );
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -163,7 +281,7 @@ export default function AdminMerchantsPage() {
       actions={
         <button
           type="button"
-          onClick={() => setShowCreateModal(true)}
+          onClick={openCreateModal}
           className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 text-white px-4 py-2 text-xs font-semibold hover:bg-orange-600 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
@@ -234,10 +352,7 @@ export default function AdminMerchantsPage() {
                     </span>
                     <button
                       type="button"
-                      onClick={() => {
-                        setBranchTarget(w);
-                        setBName("");
-                      }}
+                      onClick={() => openAddBranchModal(w)}
                       className="text-xs font-semibold text-orange-600 hover:underline cursor-pointer"
                     >
                       + Tambah Cabang
@@ -257,13 +372,11 @@ export default function AdminMerchantsPage() {
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={async () => {
-                              await updateBranch(b.id, {
-                                is_open: !b.is_open,
-                              });
-                              loadData();
-                            }}
-                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold cursor-pointer ${
+                            disabled={busyId === b.id}
+                            onClick={() =>
+                              handleToggleBranchOpen(b.id, b.is_open)
+                            }
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold disabled:opacity-60 cursor-pointer ${
                               b.is_open
                                 ? "bg-emerald-100 text-emerald-700"
                                 : "bg-slate-200 text-slate-600"
@@ -273,12 +386,12 @@ export default function AdminMerchantsPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={async () => {
-                              await deleteBranch(b.id);
-                              loadData();
-                            }}
+                            disabled={busyId === b.id}
+                            onClick={() =>
+                              handleDeleteBranch(b.id, b.branch_name)
+                            }
                             aria-label="Hapus cabang"
-                            className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                            className="text-slate-400 hover:text-rose-600 disabled:opacity-50 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -304,21 +417,17 @@ export default function AdminMerchantsPage() {
               <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={async () => {
-                    await updateMerchant(w.id, { is_active: !w.is_active });
-                    loadData();
-                  }}
-                  className="flex-1 rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  disabled={busyId === w.id}
+                  onClick={() => handleToggleMerchantActive(w.id, w.is_active)}
+                  className="flex-1 rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
                 >
                   {w.is_active ? "Nonaktifkan" : "Aktifkan"}
                 </button>
                 <button
                   type="button"
-                  onClick={async () => {
-                    await deleteMerchant(w.id);
-                    loadData();
-                  }}
-                  className="rounded-xl border border-rose-200 bg-rose-50 text-rose-700 px-3 py-2 text-xs font-semibold hover:bg-rose-100 cursor-pointer"
+                  disabled={busyId === w.id}
+                  onClick={() => handleDeleteMerchant(w.id, w.name)}
+                  className="rounded-xl border border-rose-200 bg-rose-50 text-rose-700 px-3 py-2 text-xs font-semibold hover:bg-rose-100 disabled:opacity-60 cursor-pointer"
                 >
                   Hapus
                 </button>
@@ -341,12 +450,44 @@ export default function AdminMerchantsPage() {
               </h2>
               <button
                 type="button"
-                onClick={() => setShowCreateModal(false)}
+                onClick={() => {
+                  setShowCreateModal(false);
+                  setModalError(null);
+                }}
                 className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {modalError ? (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2.5 text-xs">
+                {modalError}
+              </div>
+            ) : null}
+
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-semibold text-slate-700">
+                Akun Pemilik Warung
+              </span>
+              <select
+                required
+                value={ownerId}
+                onChange={(e) => setOwnerId(e.target.value)}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
+              >
+                {owners.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.full_name || "Pengguna"}
+                    {o.phone ? ` (${o.phone})` : ""}
+                    {o.id === user?.id ? " — Akun Admin Ini" : ""}
+                  </option>
+                ))}
+              </select>
+              <span className="text-[11px] text-slate-500">
+                Status mitra warung (is_merchant) otomatis diaktifkan untuk akun terpilih.
+              </span>
+            </label>
 
             <label className="flex flex-col gap-1">
               <span className="text-xs font-semibold text-slate-700">
@@ -500,12 +641,21 @@ export default function AdminMerchantsPage() {
               </h2>
               <button
                 type="button"
-                onClick={() => setBranchTarget(null)}
+                onClick={() => {
+                  setBranchTarget(null);
+                  setModalError(null);
+                }}
                 className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {modalError ? (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2.5 text-xs">
+                {modalError}
+              </div>
+            ) : null}
 
             <div className="grid grid-cols-2 gap-3">
               <label className="flex flex-col gap-1">
@@ -568,6 +718,45 @@ export default function AdminMerchantsPage() {
                 Koordinat: {bLat.toFixed(5)}, {bLng.toFixed(5)}
               </span>
             </label>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-semibold text-slate-700">
+                  Kecamatan / Area
+                </span>
+                <input
+                  type="text"
+                  value={bDistrict}
+                  onChange={(e) => setBDistrict(e.target.value)}
+                  placeholder="Cipete"
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Buka
+                  </span>
+                  <input
+                    type="text"
+                    value={bOpen}
+                    onChange={(e) => setBOpen(e.target.value)}
+                    className="rounded-xl border border-slate-200 px-2.5 py-2 text-sm"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Tutup
+                  </span>
+                  <input
+                    type="text"
+                    value={bClose}
+                    onChange={(e) => setBClose(e.target.value)}
+                    className="rounded-xl border border-slate-200 px-2.5 py-2 text-sm"
+                  />
+                </label>
+              </div>
+            </div>
 
             <button
               type="submit"

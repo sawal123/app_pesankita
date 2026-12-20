@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -9,9 +10,11 @@ import {
   RotateCcw,
   Loader2,
   ReceiptText,
+  RefreshCw,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { useAuth } from "@/lib/store/auth-context";
+import { useCart } from "@/lib/store/cart-context";
 import {
   getCustomerOrders,
   type CustomerOrderRow,
@@ -19,9 +22,33 @@ import {
 import { formatIDR } from "@/lib/utils/format";
 
 export default function OrderHistoryPage() {
+  const router = useRouter();
   const { user, loading: authLoading } = useAuth();
+  const { branch: cartBranch, addItem } = useCart();
   const [orders, setOrders] = useState<CustomerOrderRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadHistory = useCallback(
+    async (silent = false) => {
+      if (!user) return;
+      if (!silent) setLoading(true);
+      setErrorMsg(null);
+      try {
+        const data = await getCustomerOrders(user.id);
+        setOrders(
+          data.filter((o) => ["completed", "cancelled"].includes(o.status))
+        );
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Gagal memuat riwayat pesanan."
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [user]
+  );
 
   useEffect(() => {
     if (authLoading) return;
@@ -29,31 +56,63 @@ export default function OrderHistoryPage() {
       setLoading(false);
       return;
     }
-    let active = true;
-    async function load() {
-      try {
-        const data = await getCustomerOrders(user!.id);
-        if (active) {
-          setOrders(
-            data.filter((o) =>
-              ["completed", "cancelled"].includes(o.status)
-            )
-          );
-        }
-      } catch (err) {
-        console.error("Gagal memuat riwayat pesanan:", err);
-      } finally {
-        if (active) setLoading(false);
-      }
+    loadHistory();
+  }, [authLoading, user, loadHistory]);
+
+  const handleReorder = (order: CustomerOrderRow) => {
+    const b = order.branch;
+    if (!b || !b.merchants || !b.lat) {
+      router.push(`/orders/detail?id=${order.id}`);
+      return;
     }
-    load();
-    return () => {
-      active = false;
-    };
-  }, [authLoading, user]);
+
+    if (cartBranch && cartBranch.branchId !== b.id) {
+      const ok = window.confirm(
+        `Keranjang saat ini berisi pesanan dari ${cartBranch.merchantName}. Ganti ke ${b.merchants.name}? Item lama akan dihapus.`
+      );
+      if (!ok) return;
+    }
+
+    for (const item of order.order_items ?? []) {
+      if (!item.menu_id) continue;
+      const spiceLevel =
+        typeof item.selected_options?.spice_level === "string"
+          ? item.selected_options.spice_level
+          : undefined;
+      const extraPrice =
+        typeof item.selected_options?.extra_price === "number"
+          ? item.selected_options.extra_price
+          : undefined;
+      addItem(
+        {
+          branchId: b.id,
+          branchName: b.branch_name,
+          merchantName: b.merchants.name,
+          merchantSlug: b.merchants.slug,
+          addressText: b.address_text,
+          lat: Number(b.lat),
+          lng: Number(b.lng),
+        },
+        {
+          menuId: item.menu_id,
+          name: item.menu_name_snapshot,
+          price: Number(item.unit_price_snapshot),
+          imageUrl: null,
+          quantity: item.quantity,
+          spiceLevel,
+          extraPrice,
+          note: item.item_note ?? undefined,
+        }
+      );
+    }
+    router.push("/checkout");
+  };
 
   return (
-    <MobileShell className="pb-12">
+    <MobileShell
+      className="pb-12"
+      onRefresh={user ? () => loadHistory(true) : undefined}
+    >
       <header className="px-page-margin py-gutter-lg border-b border-light-outline-variant flex items-center gap-gutter-md bg-light-surface sticky top-0 z-10">
         <Link
           href="/profile"
@@ -68,6 +127,19 @@ export default function OrderHistoryPage() {
       </header>
 
       <main className="px-page-margin py-gutter-lg flex flex-col gap-gutter-md">
+        {errorMsg ? (
+          <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm flex items-center justify-between gap-2">
+            <span>{errorMsg}</span>
+            <button
+              type="button"
+              onClick={() => loadHistory()}
+              className="inline-flex items-center gap-1 rounded-full bg-light-error text-on-error px-3 py-1 font-label text-label-sm cursor-pointer shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Coba Lagi
+            </button>
+          </div>
+        ) : null}
         {authLoading || loading ? (
           <div className="rounded-xl bg-light-surface-container-low p-gutter-xl flex items-center justify-center gap-2 text-body-sm text-light-on-surface-variant">
             <Loader2 className="w-5 h-5 animate-spin text-brand-gold" />
@@ -85,7 +157,6 @@ export default function OrderHistoryPage() {
             const itemsSummary = (order.order_items ?? [])
               .map((i) => `${i.quantity}× ${i.menu_name_snapshot}`)
               .join(", ");
-            const warungSlug = order.branch?.merchants?.slug;
 
             return (
               <article
@@ -128,13 +199,14 @@ export default function OrderHistoryPage() {
                   <span className="font-label text-label-lg text-light-on-surface tabular-nums">
                     {formatIDR(Number(order.total_amount))}
                   </span>
-                  <Link
-                    href={warungSlug ? `/warung/${warungSlug}` : `/orders/${order.id}`}
-                    className="inline-flex items-center gap-1 rounded-full bg-brand-gold text-on-brand-gold px-gutter-md py-1.5 font-label text-label-sm"
+                  <button
+                    type="button"
+                    onClick={() => handleReorder(order)}
+                    className="inline-flex items-center gap-1 rounded-full bg-brand-gold text-on-brand-gold px-gutter-md py-1.5 font-label text-label-sm cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     Pesan Lagi
-                  </Link>
+                  </button>
                 </div>
               </article>
             );

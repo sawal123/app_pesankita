@@ -40,27 +40,30 @@ export default function DriverWalletPage() {
   const [noteInput, setNoteInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const loadLogs = useCallback(async () => {
-    if (!driver) return;
-    setLoadingLogs(true);
-    setErrorMsg(null);
-    try {
-      const [logData, requestData, settings] = await Promise.all([
-        getDriverWalletLogs(driver.id),
-        getDriverTopupRequests(driver.id),
-        getPublicPlatformSettings(),
-      ]);
-      setLogs(logData);
-      setTopupRequests(requestData);
-      setMinDeposit(Number(settings.driver_min_deposit ?? 0));
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memuat riwayat dompet."
-      );
-    } finally {
-      setLoadingLogs(false);
-    }
-  }, [driver]);
+  const loadLogs = useCallback(
+    async (silent = false) => {
+      if (!driver) return;
+      if (!silent) setLoadingLogs(true);
+      setErrorMsg(null);
+      try {
+        const [logData, requestData, settings] = await Promise.all([
+          getDriverWalletLogs(driver.id),
+          getDriverTopupRequests(driver.id),
+          getPublicPlatformSettings(),
+        ]);
+        setLogs(logData);
+        setTopupRequests(requestData);
+        setMinDeposit(Number(settings.driver_min_deposit ?? 0));
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Gagal memuat riwayat dompet."
+        );
+      } finally {
+        setLoadingLogs(false);
+      }
+    },
+    [driver]
+  );
 
   useEffect(() => {
     if (driver) {
@@ -128,7 +131,13 @@ export default function DriverWalletPage() {
   }
 
   return (
-    <MobileShell className="pb-24">
+    <MobileShell
+      className="pb-24"
+      onRefresh={async () => {
+        await Promise.all([reloadDriver(true), loadLogs(true)]);
+      }}
+      refreshDisabled={modalType !== null}
+    >
       <header className="px-page-margin pt-gutter-xl pb-gutter-md border-b border-light-outline-variant bg-light-surface">
         <h1 className="font-headline text-headline-lg text-light-on-surface">
           Pendapatan &amp; Dompet

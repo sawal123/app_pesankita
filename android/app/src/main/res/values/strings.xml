@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Kita Pesan</string>
+    <string name="title_activity_main">Kita Pesan</string>
+    <string name="package_name">id.kitapesan.app</string>
+    <string name="custom_url_scheme">id.kitapesan.app</string>
+</resources>

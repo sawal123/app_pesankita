@@ -11,27 +11,30 @@ export function useDriverContext() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadDriver = useCallback(async () => {
-    if (authLoading) return;
-    if (!user) {
-      setDriver(null);
-      setLoading(false);
-      return;
-    }
+  const loadDriver = useCallback(
+    async (silent = false) => {
+      if (authLoading) return;
+      if (!user) {
+        setDriver(null);
+        setLoading(false);
+        return;
+      }
 
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await getMyDriverProfile(user.id);
-      setDriver(data);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Gagal memuat data driver."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [authLoading, user]);
+      if (!silent) setLoading(true);
+      setError(null);
+      try {
+        const data = await getMyDriverProfile(user.id);
+        setDriver(data);
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Gagal memuat data driver."
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [authLoading, user]
+  );
 
   useEffect(() => {
     loadDriver();

@@ -118,7 +118,7 @@ export default function DriverHomePage() {
     const updateStatus = async (coords?: { lat: number; lng: number }) => {
       try {
         const updated = await toggleDriverOnline(driver.id, nextOnline, coords);
-        setDriver(updated);
+        setDriver({ ...driver, ...updated });
       } catch (err) {
         setActionError(
           err instanceof Error ? err.message : "Gagal mengubah status online."
@@ -188,7 +188,7 @@ export default function DriverHomePage() {
   const displayName = profile?.full_name || "Mitra Driver";
 
   return (
-    <MobileShell className="pb-24">
+    <MobileShell className="pb-24" onRefresh={loadDashboardData}>
       {/* Driver Header */}
       <header className="px-page-margin pt-gutter-lg pb-gutter-md flex items-center justify-between gap-gutter-md">
         <div className="flex items-center gap-gutter-md min-w-0">

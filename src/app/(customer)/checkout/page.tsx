@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -46,6 +46,7 @@ export default function CheckoutPage() {
   const [addresses, setAddresses] = useState<SavedAddress[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string>("");
   const [manualAddress, setManualAddress] = useState("");
+  const [pinTouched, setPinTouched] = useState(false);
   const [manualCoords, setManualCoords] = useState<{ lat: number; lng: number }>({
     lat: -6.2607,
     lng: 106.8131,
@@ -56,7 +57,17 @@ export default function CheckoutPage() {
   const [deliveryNote, setDeliveryNote] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const selectPaymentMethod = (method: PaymentMethod) => {
+    setPaymentMethod(method);
+    try {
+      window.localStorage.setItem("kitapesan_payment_method", method);
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     try {
@@ -125,6 +136,17 @@ export default function CheckoutPage() {
     [promos, selectedPromoId]
   );
 
+  // Promo terpilih tidak lagi memenuhi syarat (mis. qty berkurang) → reset.
+  useEffect(() => {
+    if (
+      selectedPromoId &&
+      activePromo &&
+      subtotal < Number(activePromo.min_order_amount)
+    ) {
+      setSelectedPromoId(null);
+    }
+  }, [selectedPromoId, activePromo, subtotal, setSelectedPromoId]);
+
   const discount = useMemo(() => {
     if (!activePromo || subtotal < Number(activePromo.min_order_amount)) {
       return 0;
@@ -139,20 +161,29 @@ export default function CheckoutPage() {
   const grandTotal = Math.max(0, subtotal + deliveryFee + serviceFee - discount);
 
   const handleCheckout = async () => {
+    if (submittingRef.current) return;
     if (!user) {
-      router.push("/login");
+      router.push("/login?next=/checkout");
       return;
     }
     if (!branch || items.length === 0) return;
 
-    const dropoffText =
-      selectedAddress?.address_text || manualAddress.trim();
+    const usingManualAddress = addresses.length === 0;
+    const dropoffText = selectedAddress?.address_text || manualAddress.trim();
 
     if (!dropoffText) {
       setErrorMsg("Pilih atau masukkan alamat pengantaran terlebih dahulu.");
       return;
     }
 
+    if (usingManualAddress && !pinTouched) {
+      setErrorMsg(
+        "Geser pin pada peta untuk memastikan titik lokasi pengantaran yang benar."
+      );
+      return;
+    }
+
+    submittingRef.current = true;
     setSubmitting(true);
     setErrorMsg(null);
     try {
@@ -178,11 +209,13 @@ export default function CheckoutPage() {
       });
 
       clearCart();
-      router.push(`/orders/${order.id}`);
+      router.push(`/orders/detail?id=${order.id}&baru=1`);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Gagal membuat pesanan."
       );
+    } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -215,7 +248,7 @@ export default function CheckoutPage() {
     <MobileShell className="pb-28">
       <header className="px-page-margin py-gutter-lg border-b border-light-outline-variant flex items-center gap-gutter-md bg-light-surface sticky top-0 z-10">
         <Link
-          href={`/warung/${branch.merchantSlug}`}
+          href={`/warung?slug=${branch.merchantSlug}`}
           aria-label="Kembali"
           className="w-10 h-10 rounded-full bg-light-surface-container-low flex items-center justify-center text-light-on-surface"
         >
@@ -288,6 +321,7 @@ export default function CheckoutPage() {
                 onChange={(loc) => {
                   setManualCoords({ lat: loc.lat, lng: loc.lng });
                   setManualAddress(loc.address);
+                  setPinTouched(true);
                 }}
               />
               <input
@@ -404,7 +438,7 @@ export default function CheckoutPage() {
             {settings?.enable_cod !== false ? (
               <button
                 type="button"
-                onClick={() => setPaymentMethod("cod")}
+                onClick={() => selectPaymentMethod("cod")}
                 className={`rounded-xl p-gutter-md border flex items-center gap-gutter-sm cursor-pointer ${
                   paymentMethod === "cod"
                     ? "bg-light-secondary-container/40 border-ink"
@@ -425,7 +459,7 @@ export default function CheckoutPage() {
             {settings?.enable_qris !== false ? (
               <button
                 type="button"
-                onClick={() => setPaymentMethod("qris")}
+                onClick={() => selectPaymentMethod("qris")}
                 className={`rounded-xl p-gutter-md border flex items-center gap-gutter-sm cursor-pointer ${
                   paymentMethod === "qris"
                     ? "bg-light-secondary-container/40 border-ink"

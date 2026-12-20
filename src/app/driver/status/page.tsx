@@ -31,7 +31,7 @@ export default function DriverStatusPage() {
   }
 
   return (
-    <MobileShell className="pb-12">
+    <MobileShell className="pb-12" onRefresh={() => reloadDriver(true)}>
       <header className="px-page-margin py-gutter-lg border-b border-light-outline-variant flex items-center justify-between bg-light-surface sticky top-0 z-10">
         <div className="flex items-center gap-gutter-md">
           <Link
@@ -47,7 +47,7 @@ export default function DriverStatusPage() {
         </div>
         <button
           type="button"
-          onClick={reloadDriver}
+          onClick={() => reloadDriver()}
           aria-label="Perbarui status"
           className="w-10 h-10 rounded-full bg-light-surface-container-low flex items-center justify-center text-light-on-surface cursor-pointer"
         >

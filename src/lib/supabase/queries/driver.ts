@@ -37,14 +37,17 @@ export interface NearbyBranchRow extends MerchantBranch {
 // ============================================================================
 // DRIVER PROFILE & REGISTRATION
 // ============================================================================
+// Kolom yang tetap bisa dibaca langsung via REST (kolom sensitif diakses
+// lewat RPC security definer — lihat migrasi 0013).
+const DRIVER_PUBLIC_COLUMNS =
+  "id, user_id, status, rejection_reason, vehicle_type, vehicle_brand, vehicle_year, plate_number, is_online, verified_at";
+
 export async function getMyDriverProfile(
   userId: string
 ): Promise<Driver | null> {
-  const { data, error } = await supabase
-    .from("drivers")
-    .select("*")
-    .eq("user_id", userId)
-    .maybeSingle();
+  const { data, error } = await supabase.rpc("get_my_driver_full", {
+    p_user_id: userId,
+  });
 
   if (error) throw error;
   return data as Driver | null;
@@ -113,7 +116,7 @@ export async function registerOrResubmitDriver(input: {
         selfie_ktp_url: input.selfie_ktp_url ?? existing.selfie_ktp_url,
       })
       .eq("id", existing.id)
-      .select("*")
+      .select(DRIVER_PUBLIC_COLUMNS)
       .single();
 
     if (error) throw error;
@@ -135,7 +138,7 @@ export async function registerOrResubmitDriver(input: {
       stnk_url: input.stnk_url || null,
       selfie_ktp_url: input.selfie_ktp_url || null,
     })
-    .select("*")
+    .select(DRIVER_PUBLIC_COLUMNS)
     .single();
 
   if (error) throw error;
@@ -157,11 +160,22 @@ export async function toggleDriverOnline(
     .from("drivers")
     .update(payload)
     .eq("id", driverId)
-    .select("*")
+    .select(DRIVER_PUBLIC_COLUMNS)
     .single();
 
   if (error) throw error;
   return data as Driver;
+}
+
+export async function updateMyDriverLocation(
+  lat: number,
+  lng: number
+): Promise<void> {
+  const { error } = await supabase.rpc("update_driver_location", {
+    p_lat: lat,
+    p_lng: lng,
+  });
+  if (error) throw error;
 }
 
 // ============================================================================

@@ -32,7 +32,8 @@ npx supabase functions deploy delete-account
 ```
 
 Error: `401 unauthorized`, `403 admin_account`, `404 profile_not_found`,
-`409 active_orders` (dengan `message` yang siap ditampilkan ke pengguna).
+`409 active_orders`, `409 wallet_balance`, `409 pending_topup` (dengan
+`message` yang siap ditampilkan ke pengguna).
 
 ## Catatan Play Store
 

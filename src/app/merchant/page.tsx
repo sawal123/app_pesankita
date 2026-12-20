@@ -198,7 +198,7 @@ export default function MerchantDashboardPage() {
   }
 
   return (
-    <MobileShell className="pb-24">
+    <MobileShell className="pb-24" onRefresh={loadOrdersAndStats}>
       {/* Merchant Header */}
       <header className="px-page-margin pt-gutter-lg pb-gutter-md flex items-center justify-between gap-gutter-md">
         <div className="flex items-center gap-gutter-sm min-w-0">

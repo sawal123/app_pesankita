@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   XCircle,
@@ -10,7 +10,7 @@ import {
   Ban,
   Bike,
 } from "lucide-react";
-import { AdminLayout } from "@/components/admin/AdminLayout";
+import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
 import {
   getAdminDrivers,
   getPendingTopupRequests,
@@ -24,6 +24,7 @@ import type { DriverStatus } from "@/types/database";
 import { formatIDR } from "@/lib/utils/format";
 
 export default function AdminDriversPage() {
+  const adminReady = useAdminReady();
   const [drivers, setDrivers] = useState<DriverWithProfile[]>([]);
   const [topupRequests, setTopupRequests] = useState<TopupRequestWithDriver[]>([]);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
@@ -33,8 +34,11 @@ export default function AdminDriversPage() {
 
   const [inspecting, setInspecting] = useState<DriverWithProfile | null>(null);
   const [docUrls, setDocUrls] = useState<Record<string, string | null>>({});
+  const [docsLoading, setDocsLoading] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const inspectRequestRef = useRef(0);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -56,25 +60,46 @@ export default function AdminDriversPage() {
   }, []);
 
   useEffect(() => {
+    if (!adminReady) return;
     loadData();
-  }, [loadData]);
+  }, [adminReady, loadData]);
 
   const openInspector = async (driver: DriverWithProfile) => {
+    const reqId = ++inspectRequestRef.current;
     setInspecting(driver);
     setRejectReason(driver.rejection_reason ?? "");
-    const [ktp, sim, stnk, selfie] = await Promise.all([
-      getSignedDriverDocUrl(driver.ktp_url),
-      getSignedDriverDocUrl(driver.sim_url),
-      getSignedDriverDocUrl(driver.stnk_url),
-      getSignedDriverDocUrl(driver.selfie_ktp_url),
-    ]);
-    setDocUrls({ ktp, sim, stnk, selfie });
+    setDocUrls({});
+    setModalError(null);
+    setDocsLoading(true);
+    try {
+      const [ktp, sim, stnk, selfie] = await Promise.all([
+        getSignedDriverDocUrl(driver.ktp_url),
+        getSignedDriverDocUrl(driver.sim_url),
+        getSignedDriverDocUrl(driver.stnk_url),
+        getSignedDriverDocUrl(driver.selfie_ktp_url),
+      ]);
+      if (inspectRequestRef.current !== reqId) return;
+      setDocUrls({ ktp, sim, stnk, selfie });
+    } catch (err) {
+      if (inspectRequestRef.current !== reqId) return;
+      setModalError(
+        err instanceof Error ? err.message : "Gagal memuat dokumen driver."
+      );
+    } finally {
+      if (inspectRequestRef.current === reqId) {
+        setDocsLoading(false);
+      }
+    }
   };
 
   const handleVerify = async (status: DriverStatus) => {
     if (!inspecting) return;
+    if (status === "rejected" && !rejectReason.trim()) {
+      setModalError("Alasan penolakan wajib diisi sebelum menolak pendaftaran.");
+      return;
+    }
     setSubmitting(true);
-    setErrorMsg(null);
+    setModalError(null);
     try {
       await verifyDriverStatus({
         driverId: inspecting.id,
@@ -84,9 +109,10 @@ export default function AdminDriversPage() {
       });
       setInspecting(null);
       setRejectReason("");
+      setDocUrls({});
       await loadData();
     } catch (err) {
-      setErrorMsg(
+      setModalError(
         err instanceof Error ? err.message : "Gagal memperbarui status driver."
       );
     } finally {
@@ -359,12 +385,22 @@ export default function AdminDriversPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setInspecting(null)}
+                onClick={() => {
+                  setInspecting(null);
+                  setDocUrls({});
+                  setModalError(null);
+                }}
                 className="p-2 rounded-lg hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {modalError ? (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2.5 text-xs">
+                {modalError}
+              </div>
+            ) : null}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {[
@@ -379,7 +415,12 @@ export default function AdminDriversPage() {
                     key={doc.key}
                     className="rounded-xl border border-slate-200 bg-slate-50 p-3 flex flex-col gap-2"
                   >
-                    {url ? (
+                    {docsLoading ? (
+                      <div className="h-32 rounded-lg bg-slate-200/70 flex items-center justify-center text-xs font-medium text-slate-500 gap-1.5">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Memuat dokumen...
+                      </div>
+                    ) : url ? (
                       <a href={url} target="_blank" rel="noreferrer">
                         <img
                           src={url}

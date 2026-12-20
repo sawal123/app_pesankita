@@ -11,7 +11,7 @@ import {
   CheckCircle2,
   Loader2,
 } from "lucide-react";
-import { AdminLayout } from "@/components/admin/AdminLayout";
+import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
 import {
   getAdminDashboardStats,
   getAdminDrivers,
@@ -22,6 +22,7 @@ import {
 import { formatIDR } from "@/lib/utils/format";
 
 export default function AdminOverviewPage() {
+  const adminReady = useAdminReady();
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState({
     ordersToday: 0,
@@ -34,8 +35,10 @@ export default function AdminOverviewPage() {
   const [pendingQueue, setPendingQueue] = useState<DriverWithProfile[]>([]);
 
   useEffect(() => {
+    if (!adminReady) return;
     let active = true;
     async function load() {
+      setLoading(true);
       try {
         const [s, orders, drivers] = await Promise.all([
           getAdminDashboardStats(),
@@ -60,7 +63,7 @@ export default function AdminOverviewPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [adminReady]);
 
   return (
     <AdminLayout

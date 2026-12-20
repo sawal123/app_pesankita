@@ -17,40 +17,43 @@ export function useMerchantContext() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadMerchants = useCallback(async () => {
-    if (authLoading) return;
-    if (!user) {
-      setMerchants([]);
-      setActiveBranchId(null);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-    try {
-      const list = await getOwnerMerchants(user.id);
-      setMerchants(list);
-
-      const allBranches = list.flatMap((m) => m.merchant_branches ?? []);
-      if (allBranches.length > 0) {
-        const stored =
-          typeof window !== "undefined"
-            ? window.sessionStorage.getItem(BRANCH_STORAGE_KEY)
-            : null;
-        const found = allBranches.find((b) => b.id === stored);
-        setActiveBranchId(found ? found.id : allBranches[0].id);
-      } else {
+  const loadMerchants = useCallback(
+    async (silent = false) => {
+      if (authLoading) return;
+      if (!user) {
+        setMerchants([]);
         setActiveBranchId(null);
+        setLoading(false);
+        return;
       }
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Gagal memuat data warung."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [authLoading, user]);
+
+      if (!silent) setLoading(true);
+      setError(null);
+      try {
+        const list = await getOwnerMerchants(user.id);
+        setMerchants(list);
+
+        const allBranches = list.flatMap((m) => m.merchant_branches ?? []);
+        if (allBranches.length > 0) {
+          const stored =
+            typeof window !== "undefined"
+              ? window.sessionStorage.getItem(BRANCH_STORAGE_KEY)
+              : null;
+          const found = allBranches.find((b) => b.id === stored);
+          setActiveBranchId(found ? found.id : allBranches[0].id);
+        } else {
+          setActiveBranchId(null);
+        }
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Gagal memuat data warung."
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [authLoading, user]
+  );
 
   useEffect(() => {
     loadMerchants();

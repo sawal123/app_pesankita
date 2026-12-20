@@ -78,6 +78,8 @@ export default function AccountDeletionInfoPage() {
             <p className="font-body text-body-sm text-light-on-surface-variant">
               Akun tidak dapat dihapus jika masih ada pesanan aktif. Selesaikan
               atau batalkan semua pesanan lebih dulu, lalu ulangi prosesnya.
+              Bagi driver, saldo deposit juga harus ditarik dan tidak ada
+              pengajuan top-up yang menunggu verifikasi admin.
             </p>
           </section>
 

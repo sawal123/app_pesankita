@@ -45,21 +45,24 @@ export default function SavedAddressesPage() {
   const [deleting, setDeleting] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const loadAddresses = useCallback(async () => {
-    if (!user) return;
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const data = await getSavedAddresses(user.id);
-      setAddresses(data);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memuat alamat tersimpan."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [user]);
+  const loadAddresses = useCallback(
+    async (silent = false) => {
+      if (!user) return;
+      if (!silent) setLoading(true);
+      setErrorMsg(null);
+      try {
+        const data = await getSavedAddresses(user.id);
+        setAddresses(data);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Gagal memuat alamat tersimpan."
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [user]
+  );
 
   useEffect(() => {
     if (authLoading) return;
@@ -159,15 +162,20 @@ export default function SavedAddressesPage() {
   };
 
   const handleDelete = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || !user) return;
     setDeleting(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      await deleteSavedAddress(deleteTarget.id);
-      setAddresses((prev) => prev.filter((a) => a.id !== deleteTarget.id));
+      const wasDefault = deleteTarget.is_default;
+      await deleteSavedAddress(user.id, deleteTarget.id);
+      const remaining = addresses.filter((a) => a.id !== deleteTarget.id);
+      if (wasDefault && remaining.length > 0) {
+        await setDefaultSavedAddress(user.id, remaining[0].id);
+      }
       setDeleteTarget(null);
       setSuccessMsg("Alamat berhasil dihapus.");
+      await loadAddresses();
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Gagal menghapus alamat."
@@ -178,7 +186,11 @@ export default function SavedAddressesPage() {
   };
 
   return (
-    <MobileShell className="pb-12">
+    <MobileShell
+      className="pb-12"
+      onRefresh={user ? () => loadAddresses(true) : undefined}
+      refreshDisabled={modalOpen || Boolean(deleteTarget)}
+    >
       <header className="px-page-margin py-gutter-lg border-b border-light-outline-variant flex items-center justify-between bg-light-surface sticky top-0 z-10">
         <div className="flex items-center gap-gutter-md">
           <Link

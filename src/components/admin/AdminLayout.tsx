@@ -27,6 +27,17 @@ const ADMIN_NAV = [
   { label: "Pengaturan Tarif", shortLabel: "Tarif", href: "/admin/settings", icon: SlidersHorizontal },
 ];
 
+export function useAdminReady(): boolean {
+  const { user, profile, loading } = useAuth();
+  return Boolean(
+    !loading &&
+      user &&
+      profile?.is_admin &&
+      !profile.is_blocked &&
+      !profile.deleted_at
+  );
+}
+
 export function AdminLayout({
   title,
   subtitle,
@@ -52,7 +63,7 @@ export function AdminLayout({
     );
   }
 
-  if (!user || !profile?.is_admin) {
+  if (!user || !profile?.is_admin || profile.is_blocked || profile.deleted_at) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-8 flex flex-col items-center text-center gap-4 shadow-xs">
@@ -220,7 +231,7 @@ export function AdminLayout({
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Navigasi Admin Mobile"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-20 bg-white border-t border-slate-200 px-2 py-2 grid grid-cols-5 gap-1"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-20 bg-white border-t border-slate-200 px-1 py-2 grid grid-cols-6 gap-0.5"
       >
         {ADMIN_NAV.map((item) => {
           const Icon = item.icon;
@@ -229,14 +240,14 @@ export function AdminLayout({
             <Link
               key={item.href}
               href={item.href}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl ${
+              className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl min-w-0 ${
                 active
                   ? "text-orange-600 font-semibold"
                   : "text-slate-500 hover:text-slate-800 font-medium"
               }`}
             >
-              <Icon className="w-5 h-5" />
-              <span className="text-[10px]">{item.shortLabel}</span>
+              <Icon className="w-5 h-5 shrink-0" />
+              <span className="text-[10px] truncate max-w-full">{item.shortLabel}</span>
             </Link>
           );
         })}

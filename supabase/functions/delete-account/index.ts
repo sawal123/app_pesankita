@@ -56,18 +56,39 @@ async function getUserFromRequest(req: Request): Promise<{ id: string } | null> 
   }
 }
 
-async function getProfile(userId: string): Promise<{ is_admin: boolean } | null> {
-  const res = await rest(`profiles?id=eq.${userId}&select=is_admin&limit=1`);
+async function getProfile(
+  userId: string
+): Promise<{ is_admin: boolean; deleted_at: string | null } | null> {
+  const res = await rest(`profiles?id=eq.${userId}&select=is_admin,deleted_at&limit=1`);
   if (!res.ok) return null;
-  const rows = (await res.json()) as Array<{ is_admin: boolean }>;
+  const rows = (await res.json()) as Array<{
+    is_admin: boolean;
+    deleted_at: string | null;
+  }>;
   return rows[0] ?? null;
 }
 
-async function getDriverId(userId: string): Promise<string | null> {
-  const res = await rest(`drivers?user_id=eq.${userId}&select=id&limit=1`);
+async function getDriver(
+  userId: string
+): Promise<{ id: string; wallet_balance: number } | null> {
+  const res = await rest(
+    `drivers?user_id=eq.${userId}&select=id,wallet_balance&limit=1`
+  );
   if (!res.ok) return null;
+  const rows = (await res.json()) as Array<{
+    id: string;
+    wallet_balance: number;
+  }>;
+  return rows[0] ?? null;
+}
+
+async function hasPendingTopup(driverId: string): Promise<boolean> {
+  const res = await rest(
+    `driver_topup_requests?driver_id=eq.${driverId}&status=eq.pending&select=id&limit=1`
+  );
+  if (!res.ok) return true;
   const rows = (await res.json()) as Array<{ id: string }>;
-  return rows[0]?.id ?? null;
+  return rows.length > 0;
 }
 
 async function hasActiveOrder(
@@ -131,24 +152,52 @@ async function anonymizeAccount(userId: string, driverId: string | null) {
   await rest(`support_tickets?user_id=eq.${userId}`, { method: "DELETE" });
   await deleteDriverDocuments(userId);
 
-  // Alamat & catatan pesanan pelanggan termasuk data pribadi.
-  await rest(`orders?customer_id=eq.${userId}`, {
-    method: "PATCH",
-    body: JSON.stringify({
-      dropoff_address: "Alamat dihapus",
-      dropoff_lat: 0,
-      dropoff_lng: 0,
-      customer_note: null,
-    }),
+  // Anonimisasi alamat & catatan pesanan (termasuk item_note) secara atomik.
+  await rest(`rpc/anonymize_customer_orders`, {
+    method: "POST",
+    body: JSON.stringify({ p_user_id: userId }),
   });
+
+  // Anonimkan data warung milik pengguna (nomor WA & alamat publik).
+  const merchantsRes = await rest(`merchants?owner_id=eq.${userId}&select=id`);
+  if (merchantsRes.ok) {
+    const merchants = (await merchantsRes.json()) as Array<{ id: string }>;
+    for (const m of merchants) {
+      await rest(`merchants?id=eq.${m.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: "Warung Dihapus",
+          description: null,
+          logo_url: null,
+          banner_url: null,
+          is_active: false,
+        }),
+      });
+      await rest(`merchant_branches?merchant_id=eq.${m.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          branch_name: "Dihapus",
+          phone_wa: "",
+          address_text: "Alamat dihapus",
+          district: null,
+          lat: 0,
+          lng: 0,
+          is_open: false,
+          is_active: false,
+        }),
+      });
+    }
+  }
 
   if (driverId) {
     await rest(`drivers?id=eq.${driverId}`, {
       method: "PATCH",
       body: JSON.stringify({
         address_domicile: null,
-        plate_number: "DIHAPUS",
+        plate_number: `DIHAPUS-${driverId}`,
         vehicle_brand: "DIHAPUS",
+        vehicle_year: null,
+        rejection_reason: null,
         is_online: false,
         current_lat: null,
         current_lng: null,
@@ -183,8 +232,10 @@ async function scrubbingAuthUser(userId: string): Promise<boolean> {
       headers: adminHeaders(),
       body: JSON.stringify({
         email: `deleted+${userId}@deleted.invalid`,
+        phone: null,
         email_confirm: true,
         user_metadata: {},
+        app_metadata: {},
       }),
     });
     if (!scrubRes.ok) return false;
@@ -216,6 +267,12 @@ Deno.serve(async (req: Request) => {
   if (!profile) {
     return json({ error: "profile_not_found" }, 404);
   }
+  if (profile.deleted_at) {
+    return json(
+      { error: "already_deleted", message: "Akun ini sudah dihapus." },
+      410
+    );
+  }
   if (profile.is_admin) {
     return json(
       { error: "admin_account", message: "Akun admin tidak dapat dihapus lewat menu ini." },
@@ -223,7 +280,8 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  const driverId = await getDriverId(user.id);
+  const driver = await getDriver(user.id);
+  const driverId = driver?.id ?? null;
 
   if (await hasActiveOrder(`customer_id=eq.${user.id}`)) {
     return json(
@@ -256,6 +314,40 @@ Deno.serve(async (req: Request) => {
       },
       409
     );
+  }
+
+  if (driver) {
+    const balance = Number(driver.wallet_balance ?? 0);
+    if (balance > 0) {
+      return json(
+        {
+          error: "wallet_balance",
+          message:
+            "Saldo deposit Anda masih tersisa. Tarik saldo di menu Dompet Driver terlebih dahulu.",
+        },
+        409
+      );
+    }
+    if (balance < 0) {
+      return json(
+        {
+          error: "wallet_balance",
+          message:
+            "Masih ada kewajiban saldo deposit. Hubungi admin sebelum menghapus akun.",
+        },
+        409
+      );
+    }
+    if (await hasPendingTopup(driver.id)) {
+      return json(
+        {
+          error: "pending_topup",
+          message:
+            "Masih ada pengajuan top-up menunggu verifikasi admin. Tunggu hingga diproses.",
+        },
+        409
+      );
+    }
   }
 
   try {

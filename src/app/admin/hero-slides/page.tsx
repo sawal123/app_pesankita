@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -10,7 +10,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { AdminLayout } from "@/components/admin/AdminLayout";
+import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
 import {
   createHeroSlide,
   deleteHeroSlide,
@@ -20,7 +20,20 @@ import {
 } from "@/lib/supabase/queries/admin";
 import type { HeroSlide } from "@/types/database";
 
+function isValidSlideLink(raw: string): boolean {
+  const val = raw.trim();
+  if (!val) return true;
+  if (val.startsWith("/") && !val.startsWith("//")) return true;
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export default function AdminHeroSlidesPage() {
+  const adminReady = useAdminReady();
   const [slides, setSlides] = useState<HeroSlide[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -32,9 +45,11 @@ export default function AdminHeroSlidesPage() {
   const [linkUrl, setLinkUrl] = useState("");
   const [sortOrder, setSortOrder] = useState("0");
   const [file, setFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
+  const [editLinkUrl, setEditLinkUrl] = useState("");
   const [editSort, setEditSort] = useState("0");
 
   const load = useCallback(async () => {
@@ -52,7 +67,9 @@ export default function AdminHeroSlidesPage() {
   }, []);
 
   useEffect(() => {
+    if (!adminReady) return;
     let cancelled = false;
+    setLoading(true);
     (async () => {
       try {
         const data = await getHeroSlides();
@@ -70,12 +87,18 @@ export default function AdminHeroSlidesPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [adminReady]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !file) {
       setErrorMsg("Nama dan gambar wajib diisi.");
+      return;
+    }
+    if (!isValidSlideLink(linkUrl)) {
+      setErrorMsg(
+        "Link tujuan harus berupa path internal (diawali /) atau URL http(s):// yang valid."
+      );
       return;
     }
 
@@ -95,6 +118,7 @@ export default function AdminHeroSlidesPage() {
       setLinkUrl("");
       setSortOrder("0");
       setFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setInfoMsg("Slide berhasil ditambahkan.");
       await load();
     } catch (err) {
@@ -124,15 +148,23 @@ export default function AdminHeroSlidesPage() {
   const handleStartEdit = (slide: HeroSlide) => {
     setEditingId(slide.id);
     setEditName(slide.name);
+    setEditLinkUrl(slide.link_url ?? "");
     setEditSort(String(slide.sort_order));
   };
 
   const handleSaveEdit = async (slide: HeroSlide) => {
+    if (!isValidSlideLink(editLinkUrl)) {
+      setErrorMsg(
+        "Link tujuan harus berupa path internal (diawali /) atau URL http(s):// yang valid."
+      );
+      return;
+    }
     setBusyId(slide.id);
     setErrorMsg(null);
     try {
       await updateHeroSlide(slide.id, {
         name: editName.trim() || slide.name,
+        link_url: editLinkUrl.trim() || null,
         sort_order: Number(editSort) || 0,
       });
       setEditingId(null);
@@ -151,18 +183,20 @@ export default function AdminHeroSlidesPage() {
     if (targetIndex < 0 || targetIndex >= slides.length) return;
 
     const current = slides[index];
-    const target = slides[targetIndex];
     setBusyId(current.id);
     setErrorMsg(null);
     try {
-      if (current.sort_order === target.sort_order) {
-        await updateHeroSlide(current.id, {
-          sort_order: target.sort_order + direction,
-        });
-      } else {
-        await updateHeroSlide(current.id, { sort_order: target.sort_order });
-        await updateHeroSlide(target.id, { sort_order: current.sort_order });
-      }
+      const reordered = [...slides];
+      const [moved] = reordered.splice(index, 1);
+      reordered.splice(targetIndex, 0, moved);
+
+      await Promise.all(
+        reordered.map((item, idx) =>
+          item.sort_order !== idx
+            ? updateHeroSlide(item.id, { sort_order: idx })
+            : Promise.resolve(item)
+        )
+      );
       await load();
     } catch (err) {
       setErrorMsg(
@@ -178,7 +212,7 @@ export default function AdminHeroSlidesPage() {
     setBusyId(slide.id);
     setErrorMsg(null);
     try {
-      await deleteHeroSlide(slide.id);
+      await deleteHeroSlide(slide.id, slide.image_url);
       await load();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Gagal menghapus slide.");
@@ -254,6 +288,7 @@ export default function AdminHeroSlidesPage() {
               <ImagePlus className="w-4 h-4" />
               {file ? file.name : "Pilih gambar (maks 500 KB setelah kompres)"}
               <input
+                ref={fileInputRef}
                 type="file"
                 accept="image/*"
                 className="hidden"
@@ -319,7 +354,15 @@ export default function AdminHeroSlidesPage() {
                         type="text"
                         value={editName}
                         onChange={(e) => setEditName(e.target.value)}
+                        placeholder="Nama slide"
                         className="flex-1 min-w-40 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm"
+                      />
+                      <input
+                        type="text"
+                        value={editLinkUrl}
+                        onChange={(e) => setEditLinkUrl(e.target.value)}
+                        placeholder="/profile/vouchers atau https://..."
+                        className="flex-1 min-w-44 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm"
                       />
                       <input
                         type="number"

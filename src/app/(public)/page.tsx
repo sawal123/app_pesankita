@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   MapPin,
@@ -63,32 +63,28 @@ export default function HomePage() {
   const [favorites, setFavorites] = useState<Record<string, boolean>>({});
   const [shuffleOffset, setShuffleOffset] = useState(0);
 
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      try {
-        const [mData, addrData, heroData] = await Promise.all([
-          getPublicMerchants(),
-          user ? getSavedAddresses(user.id) : Promise.resolve([]),
-          getActiveHeroSlides().catch(() => [] as HeroSlide[]),
-        ]);
-        if (!active) return;
-        setMerchants(mData);
-        setHeroSlides(heroData);
-        setDefaultAddress(
-          addrData.find((a) => a.is_default) ?? addrData[0] ?? null
-        );
-      } catch (err) {
-        console.error("Gagal memuat katalog beranda:", err);
-      } finally {
-        if (active) setLoading(false);
-      }
+  const loadCatalog = useCallback(async () => {
+    try {
+      const [mData, addrData, heroData] = await Promise.all([
+        getPublicMerchants(),
+        user ? getSavedAddresses(user.id) : Promise.resolve([]),
+        getActiveHeroSlides().catch(() => [] as HeroSlide[]),
+      ]);
+      setMerchants(mData);
+      setHeroSlides(heroData);
+      setDefaultAddress(
+        addrData.find((a) => a.is_default) ?? addrData[0] ?? null
+      );
+    } catch (err) {
+      console.error("Gagal memuat katalog beranda:", err);
+    } finally {
+      setLoading(false);
     }
-    load();
-    return () => {
-      active = false;
-    };
   }, [user]);
+
+  useEffect(() => {
+    loadCatalog();
+  }, [loadCatalog]);
 
   const flatMenus = useMemo<FlatMenuItem[]>(() => {
     const list: FlatMenuItem[] = [];
@@ -154,6 +150,12 @@ export default function HomePage() {
   }, [merchants, selectedCategory, searchQuery]);
 
   const handleQuickAdd = (item: FlatMenuItem) => {
+    if (cartBranch && cartBranch.branchId !== item.branch.id) {
+      const ok = window.confirm(
+        `Keranjang saat ini berisi pesanan dari ${cartBranch.merchantName}. Ganti ke ${item.merchant.name}? Item lama akan dihapus.`
+      );
+      if (!ok) return;
+    }
     addItem(
       {
         branchId: item.branch.id,
@@ -175,7 +177,7 @@ export default function HomePage() {
   };
 
   return (
-    <MobileShell className="pb-section">
+    <MobileShell className="pb-section" onRefresh={loadCatalog}>
       {/* Top App Header */}
       <header className="px-page-margin pt-gutter-lg pb-gutter-md flex items-center justify-between gap-gutter-md">
         <Link
@@ -324,7 +326,7 @@ export default function HomePage() {
                       className="shrink-0 w-44 snap-start rounded-xl bg-light-surface-container-low p-gutter-sm flex flex-col justify-between gap-gutter-sm"
                     >
                       <Link
-                        href={`/menu/${item.menu.id}`}
+                        href={`/menu?id=${item.menu.id}`}
                         className="flex flex-col gap-gutter-sm"
                       >
                         <div className="relative rounded-md overflow-hidden bg-light-surface-container">
@@ -425,7 +427,7 @@ export default function HomePage() {
                         className="rounded-xl bg-light-surface-container-low p-gutter-md flex flex-col gap-gutter-md"
                       >
                         <div className="relative rounded-md overflow-hidden">
-                          <Link href={`/warung/${warung.slug}`}>
+                          <Link href={`/warung?slug=${warung.slug}`}>
                             <img
                               src={coverImage}
                               alt={warung.name}
@@ -457,7 +459,7 @@ export default function HomePage() {
                           </button>
                         </div>
                         <Link
-                          href={`/warung/${warung.slug}`}
+                          href={`/warung?slug=${warung.slug}`}
                           className="flex flex-col gap-gutter-xs"
                         >
                           <div className="flex items-center justify-between gap-gutter-sm">

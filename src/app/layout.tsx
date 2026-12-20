@@ -3,6 +3,7 @@ import { Fira_Code, Plus_Jakarta_Sans, Radio_Canada_Big } from "next/font/google
 import "./globals.css";
 import { AuthProvider } from "@/lib/store/auth-context";
 import { CartProvider } from "@/lib/store/cart-context";
+import { CapacitorBridge } from "@/components/capacitor/CapacitorBridge";
 
 const radioCanadaBig = Radio_Canada_Big({
   variable: "--font-radio-canada",
@@ -40,6 +41,7 @@ export default function RootLayout({
     >
       <body className="min-h-full bg-light-background text-light-on-background font-body">
         <AuthProvider>
+          <CapacitorBridge />
           <CartProvider>{children}</CartProvider>
         </AuthProvider>
       </body>

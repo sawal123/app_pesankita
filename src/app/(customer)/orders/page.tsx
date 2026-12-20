@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ReceiptText,
@@ -11,6 +11,7 @@ import {
   Clock,
   Loader2,
   LogIn,
+  RefreshCw,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
@@ -49,14 +50,19 @@ export default function OrdersPage() {
   const [tab, setTab] = useState<"active" | "history">("active");
   const [orders, setOrders] = useState<CustomerOrderRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadOrders = useCallback(async () => {
     if (!user) return;
     try {
       const data = await getCustomerOrders(user.id);
       setOrders(data);
+      setErrorMsg(null);
     } catch (err) {
-      console.error("Gagal memuat pesanan:", err);
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal memuat pesanan."
+      );
     } finally {
       setLoading(false);
     }
@@ -81,12 +87,16 @@ export default function OrdersPage() {
           filter: `customer_id=eq.${user.id}`,
         },
         () => {
-          loadOrders();
+          if (reloadTimer.current) clearTimeout(reloadTimer.current);
+          reloadTimer.current = setTimeout(() => {
+            loadOrders();
+          }, 500);
         }
       )
       .subscribe();
 
     return () => {
+      if (reloadTimer.current) clearTimeout(reloadTimer.current);
       supabase.removeChannel(channel);
     };
   }, [authLoading, user, loadOrders]);
@@ -98,7 +108,7 @@ export default function OrdersPage() {
   );
 
   return (
-    <MobileShell className="pb-24">
+    <MobileShell className="pb-24" onRefresh={user ? loadOrders : undefined}>
       <header className="px-page-margin pt-gutter-xl pb-gutter-md flex flex-col gap-gutter-md border-b border-light-outline-variant bg-light-surface sticky top-0 z-10">
         <h1 className="font-headline text-headline-lg text-light-on-surface">
           Pesanan Saya
@@ -130,6 +140,19 @@ export default function OrdersPage() {
       </header>
 
       <main className="px-page-margin py-gutter-lg flex flex-col gap-gutter-md">
+        {errorMsg ? (
+          <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm flex items-center justify-between gap-2">
+            <span>{errorMsg}</span>
+            <button
+              type="button"
+              onClick={loadOrders}
+              className="inline-flex items-center gap-1 rounded-full bg-light-error text-on-error px-3 py-1 font-label text-label-sm cursor-pointer shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Coba Lagi
+            </button>
+          </div>
+        ) : null}
         {authLoading || loading ? (
           <div className="rounded-xl bg-light-surface-container-low p-gutter-xl flex items-center justify-center gap-2 text-light-on-surface-variant font-body text-body-sm">
             <Loader2 className="w-5 h-5 animate-spin text-brand-gold" />
@@ -165,7 +188,7 @@ export default function OrdersPage() {
             return (
               <Link
                 key={order.id}
-                href={`/orders/${order.id}`}
+                href={`/orders/detail?id=${order.id}`}
                 className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md hover:border-ink transition-colors"
               >
                 <div className="flex items-center justify-between gap-gutter-sm">

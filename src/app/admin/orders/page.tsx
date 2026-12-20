@@ -8,12 +8,14 @@ import {
   Loader2,
   X,
   ReceiptText,
+  CheckCircle2,
 } from "lucide-react";
-import { AdminLayout } from "@/components/admin/AdminLayout";
+import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
 import {
   assignOrderDriver,
   getAdminDrivers,
   getAdminOrders,
+  markAdminOrderPaid,
   updateAdminOrderStatus,
   type AdminOrderRow,
   type DriverWithProfile,
@@ -21,10 +23,12 @@ import {
 import { createWhatsAppLink, formatIDR } from "@/lib/utils/format";
 
 export default function AdminOrdersPage() {
+  const adminReady = useAdminReady();
   const [orders, setOrders] = useState<AdminOrderRow[]>([]);
   const [activeDrivers, setActiveDrivers] = useState<DriverWithProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
 
   const [filter, setFilter] = useState("semua");
   const [query, setQuery] = useState("");
@@ -32,6 +36,7 @@ export default function AdminOrdersPage() {
   // Assign driver modal
   const [assignTarget, setAssignTarget] = useState<AdminOrderRow | null>(null);
   const [selectedDriverId, setSelectedDriverId] = useState("");
+  const [assignError, setAssignError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -54,20 +59,56 @@ export default function AdminOrdersPage() {
   }, []);
 
   useEffect(() => {
+    if (!adminReady) return;
     loadData();
-  }, [loadData]);
+  }, [adminReady, loadData]);
+
+  const handleStatusChange = async (orderId: string, nextStatus: string) => {
+    setBusyOrderId(orderId);
+    setErrorMsg(null);
+    try {
+      await updateAdminOrderStatus(orderId, nextStatus);
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Gagal memperbarui status pesanan."
+      );
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleMarkPaid = async (orderId: string) => {
+    setBusyOrderId(orderId);
+    setErrorMsg(null);
+    try {
+      await markAdminOrderPaid(orderId);
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Gagal mengonfirmasi pembayaran pesanan."
+      );
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
 
   const handleAssign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!assignTarget || !selectedDriverId) return;
     setSubmitting(true);
+    setAssignError(null);
     try {
       await assignOrderDriver(assignTarget.id, selectedDriverId);
       setAssignTarget(null);
       setSelectedDriverId("");
       await loadData();
     } catch (err) {
-      setErrorMsg(
+      setAssignError(
         err instanceof Error ? err.message : "Gagal menugaskan driver."
       );
     } finally {
@@ -102,6 +143,7 @@ export default function AdminOrdersPage() {
             { id: "semua", label: "Semua" },
             { id: "pending", label: "Pending" },
             { id: "cooking", label: "Dimasak" },
+            { id: "ready", label: "Siap Diambil" },
             { id: "delivering", label: "Diantar" },
             { id: "completed", label: "Selesai" },
             { id: "cancelled", label: "Dibatalkan" },
@@ -149,79 +191,111 @@ export default function AdminOrdersPage() {
         <>
           {/* Mobile Card List */}
           <div className="md:hidden flex flex-col gap-3">
-            {filtered.map((o) => (
-              <article
-                key={o.id}
-                className="rounded-2xl bg-white border border-slate-200 p-4 flex flex-col gap-3"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs font-semibold text-slate-700">
-                    {o.order_code}
-                  </span>
-                  <select
-                    value={o.status}
-                    onChange={async (e) => {
-                      await updateAdminOrderStatus(o.id, e.target.value);
-                      loadData();
-                    }}
-                    className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700"
-                  >
-                    <option value="pending">pending</option>
-                    <option value="cooking">cooking</option>
-                    <option value="ready">ready</option>
-                    <option value="delivering">delivering</option>
-                    <option value="completed">completed</option>
-                    <option value="cancelled">cancelled</option>
-                  </select>
-                </div>
-
-                <div className="flex flex-col gap-0.5">
-                  <span className="text-sm font-semibold text-slate-900">
-                    {o.customer?.full_name || "Pelanggan"}
-                  </span>
-                  <span className="text-xs text-slate-500">
-                    {o.branch?.merchants?.name || "-"} •{" "}
-                    {o.branch?.branch_name || "-"}
-                  </span>
-                  <span className="text-xs text-slate-500">
-                    Driver: {o.driver?.profiles?.full_name || "Belum Ditugaskan"}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                  <span className="text-sm font-bold text-slate-900 tabular-nums">
-                    {formatIDR(Number(o.total_amount))}
-                  </span>
-                  <div className="inline-flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAssignTarget(o);
-                        setSelectedDriverId(o.driver_id ?? "");
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-orange-50 text-orange-600 px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
-                    >
-                      <UserCheck className="w-3.5 h-3.5" />
-                      Tugaskan
-                    </button>
-                    {o.customer?.phone ? (
-                      <a
-                        href={createWhatsAppLink(
-                          o.customer.phone,
-                          `Halo ${o.customer.full_name}, terkait pesanan ${o.order_code}`
-                        )}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 text-emerald-700 px-2.5 py-1.5 text-xs font-semibold"
+            {filtered.map((o) => {
+              const isTerminal =
+                o.status === "completed" || o.status === "cancelled";
+              const isBusy = busyOrderId === o.id;
+              return (
+                <article
+                  key={o.id}
+                  className="rounded-2xl bg-white border border-slate-200 p-4 flex flex-col gap-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-semibold text-slate-700">
+                        {o.order_code}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          o.payment_status === "paid"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-amber-50 text-amber-700"
+                        }`}
                       >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        WA
-                      </a>
-                    ) : null}
+                        {o.payment_method.toUpperCase()} ·{" "}
+                        {o.payment_status === "paid" ? "Lunas" : "Belum Lunas"}
+                      </span>
+                    </div>
+                    <select
+                      value={o.status}
+                      disabled={isTerminal || isBusy}
+                      onChange={(e) => handleStatusChange(o.id, e.target.value)}
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 disabled:opacity-60"
+                    >
+                      <option value="pending">pending</option>
+                      <option value="cooking">cooking</option>
+                      <option value="ready">ready</option>
+                      <option value="delivering">delivering</option>
+                      <option value="completed">completed</option>
+                      <option value="cancelled">cancelled</option>
+                    </select>
                   </div>
-                </div>
-              </article>
-            ))}
+
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-sm font-semibold text-slate-900">
+                      {o.customer?.full_name || "Pelanggan"}
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      {o.branch?.merchants?.name || "-"} •{" "}
+                      {o.branch?.branch_name || "-"}
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      Driver:{" "}
+                      {o.driver?.profiles?.full_name || "Belum Ditugaskan"}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                    <span className="text-sm font-bold text-slate-900 tabular-nums">
+                      {formatIDR(Number(o.total_amount))}
+                    </span>
+                    <div className="inline-flex flex-wrap items-center gap-2">
+                      {o.payment_status !== "paid" &&
+                      o.status !== "cancelled" ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleMarkPaid(o.id)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-sky-50 text-sky-700 px-2.5 py-1.5 text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Lunas
+                        </button>
+                      ) : null}
+                      {!isTerminal ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setAssignTarget(o);
+                            setSelectedDriverId(o.driver_id ?? "");
+                            setAssignError(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-orange-50 text-orange-600 px-2.5 py-1.5 text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                          Tugaskan
+                        </button>
+                      ) : null}
+                      {o.customer?.phone ? (
+                        <a
+                          href={createWhatsAppLink(
+                            o.customer.phone,
+                            `Halo ${o.customer.full_name}, terkait pesanan ${o.order_code}`
+                          )}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 text-emerald-700 px-2.5 py-1.5 text-xs font-semibold"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          WA
+                        </a>
+                      ) : null}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
           </div>
 
           {/* Desktop Table */}
@@ -233,13 +307,18 @@ export default function AdminOrdersPage() {
                 <th className="py-3.5 px-3">Pelanggan</th>
                 <th className="py-3.5 px-3">Warung &amp; Cabang</th>
                 <th className="py-3.5 px-3">Driver</th>
+                <th className="py-3.5 px-3">Pembayaran</th>
                 <th className="py-3.5 px-3">Status</th>
                 <th className="py-3.5 px-3">Total</th>
                 <th className="py-3.5 pl-3 pr-6 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {filtered.map((o) => (
+              {filtered.map((o) => {
+                const isTerminal =
+                  o.status === "completed" || o.status === "cancelled";
+                const isBusy = busyOrderId === o.id;
+                return (
                 <tr key={o.id} className="hover:bg-slate-50/70">
                   <td className="py-4 pl-6 pr-3 font-mono text-xs font-medium text-slate-700">
                     {o.order_code}
@@ -255,13 +334,23 @@ export default function AdminOrdersPage() {
                     {o.driver?.profiles?.full_name || "Belum Ditugaskan"}
                   </td>
                   <td className="py-4 px-3">
+                    <span
+                      className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                        o.payment_status === "paid"
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-amber-50 text-amber-700"
+                      }`}
+                    >
+                      {o.payment_method.toUpperCase()} ·{" "}
+                      {o.payment_status === "paid" ? "Lunas" : "Belum Lunas"}
+                    </span>
+                  </td>
+                  <td className="py-4 px-3">
                     <select
                       value={o.status}
-                      onChange={async (e) => {
-                        await updateAdminOrderStatus(o.id, e.target.value);
-                        loadData();
-                      }}
-                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700"
+                      disabled={isTerminal || isBusy}
+                      onChange={(e) => handleStatusChange(o.id, e.target.value)}
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 disabled:opacity-60"
                     >
                       <option value="pending">pending</option>
                       <option value="cooking">cooking</option>
@@ -276,17 +365,33 @@ export default function AdminOrdersPage() {
                   </td>
                   <td className="py-4 pl-3 pr-6 text-right">
                     <div className="inline-flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAssignTarget(o);
-                          setSelectedDriverId(o.driver_id ?? "");
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-orange-50 text-orange-600 px-2.5 py-1.5 text-xs font-semibold hover:bg-orange-100 cursor-pointer"
-                      >
-                        <UserCheck className="w-3.5 h-3.5" />
-                        Tugaskan Driver
-                      </button>
+                      {o.payment_status !== "paid" &&
+                      o.status !== "cancelled" ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleMarkPaid(o.id)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-sky-50 text-sky-700 px-2.5 py-1.5 text-xs font-semibold hover:bg-sky-100 disabled:opacity-60 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Tandai Lunas
+                        </button>
+                      ) : null}
+                      {!isTerminal ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setAssignTarget(o);
+                            setSelectedDriverId(o.driver_id ?? "");
+                            setAssignError(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-orange-50 text-orange-600 px-2.5 py-1.5 text-xs font-semibold hover:bg-orange-100 disabled:opacity-60 cursor-pointer"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                          Tugaskan Driver
+                        </button>
+                      ) : null}
                       {o.customer?.phone ? (
                         <a
                           href={createWhatsAppLink(
@@ -304,7 +409,8 @@ export default function AdminOrdersPage() {
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -324,12 +430,21 @@ export default function AdminOrdersPage() {
               </h2>
               <button
                 type="button"
-                onClick={() => setAssignTarget(null)}
+                onClick={() => {
+                  setAssignTarget(null);
+                  setAssignError(null);
+                }}
                 className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {assignError ? (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2.5 text-xs">
+                {assignError}
+              </div>
+            ) : null}
 
             <label className="flex flex-col gap-1.5">
               <span className="text-xs font-semibold text-slate-700">

@@ -93,13 +93,7 @@ export interface TopupRequestWithDriver extends DriverTopupRequest {
 export async function getPendingTopupRequests(): Promise<
   TopupRequestWithDriver[]
 > {
-  const { data, error } = await supabase
-    .from("driver_topup_requests")
-    .select(
-      "*, drivers(id, plate_number, wallet_balance, profiles(full_name, phone))"
-    )
-    .eq("status", "pending")
-    .order("created_at", { ascending: true });
+  const { data, error } = await supabase.rpc("admin_get_pending_topups");
 
   if (error) throw error;
   return (data ?? []) as TopupRequestWithDriver[];
@@ -191,10 +185,47 @@ export async function updateHeroSlide(
   return data as HeroSlide;
 }
 
-export async function deleteHeroSlide(id: string): Promise<void> {
+export async function deleteHeroSlide(
+  id: string,
+  imageUrl?: string | null
+): Promise<void> {
   const { error } = await supabase.from("hero_slides").delete().eq("id", id);
 
   if (error) throw error;
+
+  if (imageUrl) {
+    const marker = "/storage/v1/object/public/platform-assets/";
+    const idx = imageUrl.indexOf(marker);
+    if (idx !== -1) {
+      const storagePath = decodeURIComponent(
+        imageUrl.slice(idx + marker.length).split("?")[0]
+      );
+      if (storagePath) {
+        await supabase.storage.from("platform-assets").remove([storagePath]);
+      }
+    }
+  }
+}
+
+export interface MerchantOwnerCandidate {
+  id: string;
+  full_name: string;
+  phone: string | null;
+  is_merchant: boolean;
+}
+
+export async function getMerchantOwnerCandidates(): Promise<
+  MerchantOwnerCandidate[]
+> {
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("id, full_name, phone, is_merchant")
+    .is("deleted_at", null)
+    .eq("is_blocked", false)
+    .order("full_name", { ascending: true });
+
+  if (error) throw error;
+  return (data ?? []) as MerchantOwnerCandidate[];
 }
 
 // ============================================================================
@@ -226,36 +257,26 @@ export async function createMerchantWithBranch(input: {
   open_time: string;
   close_time: string;
 }) {
-  const { data: merchant, error: mErr } = await supabase
-    .from("merchants")
-    .insert({
-      owner_id: input.owner_id,
-      name: input.name,
-      slug: input.slug,
-      description: input.description || null,
-      is_active: true,
-    })
-    .select("*")
-    .single();
+  const { data, error } = await supabase.rpc(
+    "admin_create_merchant_with_branch",
+    {
+      p_owner_id: input.owner_id,
+      p_name: input.name,
+      p_slug: input.slug,
+      p_description: input.description || null,
+      p_branch_name: input.branch_name,
+      p_phone_wa: input.phone_wa,
+      p_address_text: input.address_text,
+      p_district: input.district || null,
+      p_lat: input.lat,
+      p_lng: input.lng,
+      p_open_time: input.open_time,
+      p_close_time: input.close_time,
+    }
+  );
 
-  if (mErr) throw mErr;
-
-  const { error: bErr } = await supabase.from("merchant_branches").insert({
-    merchant_id: merchant.id,
-    branch_name: input.branch_name,
-    phone_wa: input.phone_wa,
-    address_text: input.address_text,
-    district: input.district || null,
-    lat: input.lat,
-    lng: input.lng,
-    open_time: input.open_time,
-    close_time: input.close_time,
-    is_open: true,
-    is_active: true,
-  });
-
-  if (bErr) throw bErr;
-  return merchant as Merchant;
+  if (error) throw error;
+  return data as Merchant;
 }
 
 export async function createBranch(input: {
@@ -346,10 +367,7 @@ export async function deleteBranch(id: string) {
 // DRIVERS CRUD & VERIFICATION
 // ============================================================================
 export async function getAdminDrivers(): Promise<DriverWithProfile[]> {
-  const { data, error } = await supabase
-    .from("drivers")
-    .select("*, profiles(full_name, phone)")
-    .order("verified_at", { ascending: true, nullsFirst: true });
+  const { data, error } = await supabase.rpc("admin_get_drivers");
 
   if (error) throw error;
   return (data ?? []) as DriverWithProfile[];
@@ -357,33 +375,18 @@ export async function getAdminDrivers(): Promise<DriverWithProfile[]> {
 
 export async function verifyDriverStatus(input: {
   driverId: string;
-  userId: string;
+  userId?: string;
   status: DriverStatus;
   rejectionReason?: string;
 }) {
-  const updatePayload: Record<string, unknown> = {
-    status: input.status,
-    rejection_reason:
-      input.status === "rejected" ? input.rejectionReason || null : null,
-  };
-  if (input.status === "active") {
-    updatePayload.verified_at = new Date().toISOString();
-  }
+  const { error } = await supabase.rpc("admin_verify_driver", {
+    p_driver_id: input.driverId,
+    p_status: input.status,
+    p_rejection_reason:
+      input.status === "rejected" ? input.rejectionReason?.trim() || null : null,
+  });
 
-  const { error: dErr } = await supabase
-    .from("drivers")
-    .update(updatePayload)
-    .eq("id", input.driverId);
-
-  if (dErr) throw dErr;
-
-  if (input.status === "active") {
-    const { error: pErr } = await supabase
-      .from("profiles")
-      .update({ is_driver: true })
-      .eq("id", input.userId);
-    if (pErr) throw pErr;
-  }
+  if (error) throw error;
 }
 
 export async function createDriverManual(input: {
@@ -406,7 +409,9 @@ export async function createDriverManual(input: {
       address_domicile: input.address_domicile || null,
       verified_at: new Date().toISOString(),
     })
-    .select("*")
+    .select(
+      "id, user_id, status, rejection_reason, vehicle_type, vehicle_brand, vehicle_year, plate_number, is_online, verified_at"
+    )
     .single();
 
   if (error) throw error;
@@ -449,10 +454,18 @@ export async function getAdminOrders(): Promise<AdminOrderRow[]> {
 }
 
 export async function assignOrderDriver(orderId: string, driverId: string) {
-  const { error } = await supabase
-    .from("orders")
-    .update({ driver_id: driverId })
-    .eq("id", orderId);
+  const { error } = await supabase.rpc("admin_assign_order_driver", {
+    p_order_id: orderId,
+    p_driver_id: driverId,
+  });
+
+  if (error) throw error;
+}
+
+export async function markAdminOrderPaid(orderId: string) {
+  const { error } = await supabase.rpc("mark_order_paid", {
+    p_order_id: orderId,
+  });
 
   if (error) throw error;
 }
@@ -462,18 +475,11 @@ export async function updateAdminOrderStatus(
   status: string,
   cancelReason?: string
 ) {
-  const payload: Record<string, unknown> = { status };
-  if (status === "cancelled") {
-    payload.cancel_reason = cancelReason || "Dibatalkan oleh Admin";
-  }
-  if (status === "completed") {
-    payload.completed_at = new Date().toISOString();
-  }
-
-  const { error } = await supabase
-    .from("orders")
-    .update(payload)
-    .eq("id", orderId);
+  const { error } = await supabase.rpc("admin_update_order_status", {
+    p_order_id: orderId,
+    p_status: status,
+    p_cancel_reason: cancelReason ?? null,
+  });
 
   if (error) throw error;
 }

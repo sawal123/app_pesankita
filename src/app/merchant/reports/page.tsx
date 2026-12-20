@@ -33,21 +33,24 @@ export default function MerchantReportsPage() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const loadReport = useCallback(async () => {
-    if (!activeBranch) return;
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const data = await getMerchantReport(activeBranch.id, period);
-      setReport(data);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memuat laporan penjualan."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [activeBranch, period]);
+  const loadReport = useCallback(
+    async (silent = false) => {
+      if (!activeBranch) return;
+      if (!silent) setLoading(true);
+      setErrorMsg(null);
+      try {
+        const data = await getMerchantReport(activeBranch.id, period);
+        setReport(data);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Gagal memuat laporan penjualan."
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [activeBranch, period]
+  );
 
   useEffect(() => {
     if (activeBranch) {
@@ -68,7 +71,7 @@ export default function MerchantReportsPage() {
   }
 
   return (
-    <MobileShell className="pb-24">
+    <MobileShell className="pb-24" onRefresh={() => loadReport(true)}>
       <header className="px-page-margin pt-gutter-xl pb-gutter-md border-b border-light-outline-variant bg-light-surface sticky top-0 z-10 flex flex-col gap-gutter-md">
         <div>
           <h1 className="font-headline text-headline-lg text-light-on-surface">

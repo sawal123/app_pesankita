@@ -13,7 +13,7 @@ import {
   Upload,
   Trash2,
 } from "lucide-react";
-import { AdminLayout } from "@/components/admin/AdminLayout";
+import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
 import {
   getPlatformSettings,
   updatePlatformSettings,
@@ -21,6 +21,7 @@ import {
 } from "@/lib/supabase/queries/admin";
 
 export default function AdminSettingsPage() {
+  const adminReady = useAdminReady();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -43,7 +44,9 @@ export default function AdminSettingsPage() {
   const [rideEnabled, setRideEnabled] = useState(false);
 
   useEffect(() => {
+    if (!adminReady) return;
     let active = true;
+    setLoading(true);
     getPlatformSettings()
       .then((data) => {
         if (!active) return;
@@ -74,20 +77,86 @@ export default function AdminSettingsPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [adminReady]);
 
   const handleSave = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    setSaving(true);
     setFeedback(null);
+
+    const parsedBaseDistance = Number(baseDistance);
+    const parsedBaseFee = Number(baseFee);
+    const parsedPerKmFee = Number(perKmFee);
+    const parsedDriverRadius = Number(driverRadius);
+    const parsedCommissionPct = Number(commissionPct);
+    const parsedMinDeposit = Number(minDeposit);
+
+    if (
+      !baseDistance.trim() ||
+      !baseFee.trim() ||
+      !perKmFee.trim() ||
+      !driverRadius.trim() ||
+      !commissionPct.trim() ||
+      !minDeposit.trim() ||
+      !Number.isFinite(parsedBaseDistance) ||
+      !Number.isFinite(parsedBaseFee) ||
+      !Number.isFinite(parsedPerKmFee) ||
+      !Number.isFinite(parsedDriverRadius) ||
+      !Number.isFinite(parsedCommissionPct) ||
+      !Number.isFinite(parsedMinDeposit)
+    ) {
+      setFeedback({
+        type: "error",
+        text: "Seluruh kolom tarif dan komisi wajib diisi angka yang valid.",
+      });
+      return;
+    }
+
+    if (
+      parsedBaseDistance < 0 ||
+      parsedBaseFee < 0 ||
+      parsedPerKmFee < 0 ||
+      parsedMinDeposit < 0
+    ) {
+      setFeedback({
+        type: "error",
+        text: "Jarak dasar, tarif ongkir, dan deposit minimal tidak boleh bernilai negatif.",
+      });
+      return;
+    }
+
+    if (parsedDriverRadius <= 0) {
+      setFeedback({
+        type: "error",
+        text: "Radius pencarian driver harus lebih dari 0 km.",
+      });
+      return;
+    }
+
+    if (parsedCommissionPct < 0 || parsedCommissionPct > 100) {
+      setFeedback({
+        type: "error",
+        text: "Komisi platform harus berada di antara 0% sampai 100%.",
+      });
+      return;
+    }
+
+    if (!enableCod && !enableQris) {
+      setFeedback({
+        type: "error",
+        text: "Minimal satu metode pembayaran (COD atau QRIS) harus aktif.",
+      });
+      return;
+    }
+
+    setSaving(true);
     try {
       await updatePlatformSettings({
-        base_distance_km: Number(baseDistance),
-        base_delivery_fee: Number(baseFee),
-        per_km_fee: Number(perKmFee),
-        max_driver_radius_km: Number(driverRadius),
-        commission_percent: Number(commissionPct),
-        driver_min_deposit: Number(minDeposit),
+        base_distance_km: parsedBaseDistance,
+        base_delivery_fee: parsedBaseFee,
+        per_km_fee: parsedPerKmFee,
+        max_driver_radius_km: parsedDriverRadius,
+        commission_percent: parsedCommissionPct,
+        driver_min_deposit: parsedMinDeposit,
         enable_cod: enableCod,
         enable_qris: enableQris,
         qris_image_url: qrisImageUrl || null,

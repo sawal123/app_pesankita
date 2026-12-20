@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Tag, Loader2, ArrowRight } from "lucide-react";
+import { ArrowLeft, Tag, Loader2, ArrowRight, RefreshCw } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { useCart } from "@/lib/store/cart-context";
 import {
@@ -17,36 +17,38 @@ export default function VouchersPage() {
   const { branch, setSelectedPromoId } = useCart();
   const [promos, setPromos] = useState<PublicPromoWithBranch[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      try {
-        const data = await getActivePromos();
-        if (active) setPromos(data);
-      } catch (err) {
-        console.error("Gagal memuat promo:", err);
-      } finally {
-        if (active) setLoading(false);
-      }
+  const loadPromos = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    setErrorMsg(null);
+    try {
+      const data = await getActivePromos();
+      // Promo dari cabang yang sudah nonaktif/terhapus disembunyikan.
+      setPromos(data.filter((p) => p.branch != null));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal memuat promo.");
+    } finally {
+      setLoading(false);
     }
-    load();
-    return () => {
-      active = false;
-    };
   }, []);
 
+  useEffect(() => {
+    loadPromos();
+  }, [loadPromos]);
+
   const handleUsePromo = (promo: PublicPromoWithBranch) => {
+    if (!promo.branch) return;
     if (branch && branch.branchId === promo.branch_id) {
       setSelectedPromoId(promo.id);
       router.push("/checkout");
-    } else if (promo.branch?.merchants?.slug) {
-      router.push(`/warung/${promo.branch.merchants.slug}`);
+    } else if (promo.branch.merchants?.slug) {
+      router.push(`/warung?slug=${promo.branch.merchants.slug}`);
     }
   };
 
   return (
-    <MobileShell className="pb-12">
+    <MobileShell className="pb-12" onRefresh={() => loadPromos(true)}>
       <header className="px-page-margin py-gutter-lg border-b border-light-outline-variant flex items-center gap-gutter-md bg-light-surface sticky top-0 z-10">
         <Link
           href="/profile"
@@ -61,6 +63,19 @@ export default function VouchersPage() {
       </header>
 
       <main className="px-page-margin py-gutter-lg flex flex-col gap-gutter-md">
+        {errorMsg ? (
+          <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm flex items-center justify-between gap-2">
+            <span>{errorMsg}</span>
+            <button
+              type="button"
+              onClick={() => loadPromos()}
+              className="inline-flex items-center gap-1 rounded-full bg-light-error text-on-error px-3 py-1 font-label text-label-sm cursor-pointer shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Coba Lagi
+            </button>
+          </div>
+        ) : null}
         {loading ? (
           <div className="rounded-xl bg-light-surface-container-low p-gutter-xl flex items-center justify-center gap-2 text-body-sm text-light-on-surface-variant">
             <Loader2 className="w-5 h-5 animate-spin text-brand-gold" />

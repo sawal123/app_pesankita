@@ -44,6 +44,8 @@ export interface CustomerOrderRow extends Order {
     branch_name: string;
     address_text: string;
     phone_wa: string;
+    lat: number;
+    lng: number;
     merchants: {
       name: string;
       slug: string;
@@ -66,6 +68,23 @@ export interface SupportTicketRow {
   message: string;
   status: "open" | "resolved";
   created_at: string;
+}
+
+// ============================================================================
+// ERROR MAPPING
+// ============================================================================
+export function mapPostgrestError(err: unknown): Error {
+  const raw = err as { code?: string; message?: string } | null;
+  if (raw?.code === "23505") {
+    return new Error("Nomor HP sudah terdaftar oleh pengguna lain.");
+  }
+  if (raw?.code === "42501") {
+    return new Error("Anda tidak memiliki akses untuk tindakan ini.");
+  }
+  if (raw?.code === "PGRST116") {
+    return new Error("Data tidak ditemukan.");
+  }
+  return err instanceof Error ? err : new Error("Terjadi kesalahan tak terduga.");
 }
 
 // ============================================================================
@@ -209,13 +228,6 @@ export async function createSavedAddress(input: {
   lng: number;
   is_default?: boolean;
 }): Promise<SavedAddress> {
-  if (input.is_default) {
-    await supabase
-      .from("saved_addresses")
-      .update({ is_default: false })
-      .eq("user_id", input.user_id);
-  }
-
   const { data, error } = await supabase
     .from("saved_addresses")
     .insert({
@@ -230,7 +242,16 @@ export async function createSavedAddress(input: {
     .select("*")
     .single();
 
-  if (error) throw error;
+  if (error) throw mapPostgrestError(error);
+
+  if (input.is_default) {
+    await supabase
+      .from("saved_addresses")
+      .update({ is_default: false })
+      .eq("user_id", input.user_id)
+      .neq("id", data.id);
+  }
+
   return data as SavedAddress;
 }
 
@@ -290,13 +311,21 @@ export async function updateSavedAddress(
   return data as SavedAddress;
 }
 
-export async function deleteSavedAddress(addressId: string): Promise<void> {
-  const { error } = await supabase
+export async function deleteSavedAddress(
+  userId: string,
+  addressId: string
+): Promise<void> {
+  const { data, error } = await supabase
     .from("saved_addresses")
     .delete()
-    .eq("id", addressId);
+    .eq("id", addressId)
+    .eq("user_id", userId)
+    .select("id");
 
-  if (error) throw error;
+  if (error) throw mapPostgrestError(error);
+  if (!data || data.length === 0) {
+    throw new Error("Alamat tidak ditemukan atau sudah dihapus.");
+  }
 }
 
 // ============================================================================
@@ -346,6 +375,8 @@ export async function getCustomerOrders(
         branch_name,
         address_text,
         phone_wa,
+        lat,
+        lng,
         merchants(name, slug)
       ),
       driver:drivers(
@@ -357,7 +388,8 @@ export async function getCustomerOrders(
     `
     )
     .eq("customer_id", userId)
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    .limit(100);
 
   if (error) throw error;
   return (data ?? []) as CustomerOrderRow[];
@@ -377,6 +409,8 @@ export async function getCustomerOrderById(
         branch_name,
         address_text,
         phone_wa,
+        lat,
+        lng,
         merchants(name, slug)
       ),
       driver:drivers(
@@ -394,18 +428,28 @@ export async function getCustomerOrderById(
   return data as CustomerOrderRow | null;
 }
 
+export async function getOrderDriverLocation(
+  orderId: string
+): Promise<{ lat: number; lng: number } | null> {
+  const { data, error } = await supabase.rpc("get_order_driver_location", {
+    p_order_id: orderId,
+  });
+
+  if (error) throw error;
+  if (!data || typeof data !== "object") return null;
+  const raw = data as { lat?: unknown; lng?: unknown };
+  if (typeof raw.lat !== "number" || typeof raw.lng !== "number") return null;
+  return { lat: raw.lat, lng: raw.lng };
+}
+
 export async function cancelCustomerOrder(
   orderId: string,
   reason?: string
 ): Promise<void> {
-  const { error } = await supabase
-    .from("orders")
-    .update({
-      status: "cancelled",
-      cancel_reason: reason || "Dibatalkan oleh Pelanggan",
-    })
-    .eq("id", orderId)
-    .eq("status", "pending");
+  const { error } = await supabase.rpc("cancel_customer_order", {
+    p_order_id: orderId,
+    p_reason: reason ?? null,
+  });
 
   if (error) throw error;
 }
@@ -425,7 +469,7 @@ export async function updateCustomerProfile(
     })
     .eq("id", userId);
 
-  if (error) throw error;
+  if (error) throw mapPostgrestError(error);
 }
 
 export async function getMySupportTickets(

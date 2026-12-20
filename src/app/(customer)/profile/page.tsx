@@ -21,6 +21,7 @@ import {
   Trash2,
   X,
   AlertTriangle,
+  Wallet,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
@@ -76,7 +77,8 @@ export default function ProfilePage() {
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [saving, setSaving] = useState(false);
-  const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirmed, setDeleteConfirmed] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
@@ -93,14 +95,15 @@ export default function ProfilePage() {
     e.preventDefault();
     if (!user) return;
     setSaving(true);
-    setSaveMsg(null);
+    setSaveSuccess(null);
+    setSaveError(null);
     try {
       await updateCustomerProfile(user.id, { full_name: fullName, phone });
       await refreshProfile();
       setEditing(false);
-      setSaveMsg("Profil berhasil diperbarui.");
+      setSaveSuccess("Profil berhasil diperbarui.");
     } catch (err) {
-      setSaveMsg(
+      setSaveError(
         err instanceof Error ? err.message : "Gagal menyimpan profil."
       );
     } finally {
@@ -114,6 +117,7 @@ export default function ProfilePage() {
   };
 
   const handleDeleteAccount = async () => {
+    if (deletingAccount) return;
     setDeletingAccount(true);
     setDeleteError(null);
     try {
@@ -132,13 +136,24 @@ export default function ProfilePage() {
         throw new Error(message);
       }
 
-      const result = data as { success?: boolean; message?: string } | null;
+      const result = data as {
+        success?: boolean;
+        login_disabled?: boolean;
+        message?: string;
+      } | null;
       if (!result?.success) {
         throw new Error(result?.message ?? "Gagal menghapus akun.");
       }
 
-      await signOut();
-      router.replace("/hapus-akun?status=berhasil");
+      // Data sudah terhapus; kegagalan signOut tidak membatalkan penghapusan.
+      try {
+        await signOut();
+      } catch {
+        // abaikan — sesi lokal akan dibersihkan oleh redirect
+      }
+
+      const status = result.login_disabled ? "berhasil" : "sebagian";
+      router.replace(`/hapus-akun?status=${status}`);
     } catch (err) {
       setDeleteError(
         err instanceof Error ? err.message : "Gagal menghapus akun."
@@ -243,8 +258,12 @@ export default function ProfilePage() {
           </div>
         )}
 
-        {saveMsg ? (
-          <p className="font-body text-body-sm text-success mt-2">{saveMsg}</p>
+        {saveError ? (
+          <p className="font-body text-body-sm text-light-error mt-2">{saveError}</p>
+        ) : null}
+
+        {saveSuccess ? (
+          <p className="font-body text-body-sm text-success mt-2">{saveSuccess}</p>
         ) : null}
       </header>
 
@@ -372,9 +391,10 @@ export default function ProfilePage() {
               </h2>
               <button
                 type="button"
+                disabled={deletingAccount}
                 onClick={() => setDeleteOpen(false)}
                 aria-label="Tutup"
-                className="w-8 h-8 rounded-full bg-light-surface-container-low flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full bg-light-surface-container-low flex items-center justify-center cursor-pointer disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -393,6 +413,24 @@ export default function ProfilePage() {
               <li>Dokumen driver dihapus dari penyimpanan.</li>
               <li>Nama, nomor HP, dan email auth disamarkan.</li>
               <li>Riwayat pesanan tetap ada tanpa identitas pribadi.</li>
+              {profile?.is_driver ? (
+                <>
+                  <li>
+                    Saldo deposit harus sudah ditarik dan tidak ada pengajuan
+                    top-up yang menunggu verifikasi.
+                  </li>
+                  <li className="list-none">
+                    <Link
+                      href="/driver/wallet"
+                      onClick={() => setDeleteOpen(false)}
+                      className="inline-flex items-center gap-1 text-light-primary font-label text-label-sm"
+                    >
+                      <Wallet className="w-3.5 h-3.5" />
+                      Buka Dompet Driver
+                    </Link>
+                  </li>
+                </>
+              ) : null}
             </ul>
 
             {deleteError ? (

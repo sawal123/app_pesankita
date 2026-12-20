@@ -262,7 +262,7 @@ export default function LandingPage() {
             {MENUS.map((item) => (
               <Link
                 key={item.id}
-                href={`/menu/${item.id}`}
+                href={`/menu?id=${item.id}`}
                 className="rounded-xl bg-light-surface-container-low p-gutter-md flex flex-col gap-gutter-md hover:bg-light-surface-container transition-colors"
               >
                 <img

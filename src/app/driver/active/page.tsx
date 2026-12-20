@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -13,16 +13,19 @@ import {
   Loader2,
   Bike,
   Banknote,
+  Radio,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { DriverStateGate } from "@/components/driver/DriverStateGate";
 import { useDriverContext } from "@/lib/store/use-driver-context";
+import { supabase } from "@/lib/supabase/client";
 import {
   completeDriverDelivery,
   confirmOrderPayment,
   getDriverActiveOrder,
   startOrderDelivery,
+  updateMyDriverLocation,
   type DriverOrderRow,
 } from "@/lib/supabase/queries/driver";
 import { createWhatsAppLink, formatIDR } from "@/lib/utils/format";
@@ -42,28 +45,102 @@ export default function DriverActiveDeliveryPage() {
   const [confirmingPayment, setConfirmingPayment] = useState(false);
   const [completedFee, setCompletedFee] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [gpsStatus, setGpsStatus] = useState<
+    "idle" | "tracking" | "denied" | "unsupported"
+  >("idle");
+  const lastBroadcastAtRef = useRef(0);
+  const lastDbSyncAtRef = useRef(0);
 
-  const loadActiveOrder = useCallback(async () => {
-    if (!driver) return;
-    setLoadingOrder(true);
-    setErrorMsg(null);
-    try {
-      const data = await getDriverActiveOrder(driver.id);
-      setOrder(data);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memuat pengantaran aktif."
-      );
-    } finally {
-      setLoadingOrder(false);
-    }
-  }, [driver]);
+  const loadActiveOrder = useCallback(
+    async (silent = false) => {
+      if (!driver) return;
+      if (!silent) setLoadingOrder(true);
+      setErrorMsg(null);
+      try {
+        const data = await getDriverActiveOrder(driver.id);
+        setOrder(data);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Gagal memuat pengantaran aktif."
+        );
+      } finally {
+        setLoadingOrder(false);
+      }
+    },
+    [driver]
+  );
 
   useEffect(() => {
     if (driver && driver.status === "active") {
       loadActiveOrder();
     }
   }, [driver, loadActiveOrder]);
+
+  // Kirim koordinat GPS driver secara realtime ke pelanggan selama order aktif
+  useEffect(() => {
+    if (
+      !order ||
+      !["cooking", "ready", "delivering"].includes(order.status)
+    ) {
+      setGpsStatus("idle");
+      return;
+    }
+
+    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+      setGpsStatus("unsupported");
+      return;
+    }
+
+    const channel = supabase.channel(`order-tracking-${order.id}`, {
+      config: { broadcast: { self: false } },
+    });
+    let subscribed = false;
+    channel.subscribe((status) => {
+      if (status === "SUBSCRIBED") subscribed = true;
+    });
+
+    const handleCoords = (lat: number, lng: number) => {
+      setGpsStatus("tracking");
+      const now = Date.now();
+
+      if (subscribed && now - lastBroadcastAtRef.current >= 4000) {
+        lastBroadcastAtRef.current = now;
+        channel.send({
+          type: "broadcast",
+          event: "driver_location",
+          payload: { lat, lng, ts: now },
+        });
+      }
+
+      if (now - lastDbSyncAtRef.current >= 12000) {
+        lastDbSyncAtRef.current = now;
+        updateMyDriverLocation(lat, lng).catch(() => {
+          // Abaikan error jaringan sementara agar tracking tetap berjalan
+        });
+      }
+    };
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        handleCoords(pos.coords.latitude, pos.coords.longitude);
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setGpsStatus("denied");
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 5000,
+        timeout: 15000,
+      }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+      supabase.removeChannel(channel);
+    };
+  }, [order?.id, order?.status]);
 
   const handleStartDelivery = async () => {
     if (!order) return;
@@ -138,7 +215,7 @@ export default function DriverActiveDeliveryPage() {
   }
 
   return (
-    <MobileShell className="pb-24">
+    <MobileShell className="pb-24" onRefresh={() => loadActiveOrder(true)}>
       <header className="px-page-margin py-gutter-lg border-b border-light-outline-variant flex items-center justify-between bg-light-surface sticky top-0 z-10">
         <div className="flex items-center gap-gutter-md">
           <Link
@@ -215,6 +292,17 @@ export default function DriverActiveDeliveryPage() {
           </section>
         ) : (
           <>
+            {gpsStatus === "tracking" ? (
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 px-gutter-md py-2 flex items-center gap-2 text-xs font-medium">
+                <Radio className="w-3.5 h-3.5 text-emerald-600 animate-pulse shrink-0" />
+                <span>GPS Live aktif — lokasi Anda tampil realtime di peta pelanggan.</span>
+              </div>
+            ) : gpsStatus === "denied" ? (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 text-amber-800 px-gutter-md py-2 text-xs font-medium">
+                Izin lokasi (GPS) ditolak. Aktifkan izin lokasi agar pelanggan dapat memantau posisi pengantaran.
+              </div>
+            ) : null}
+
             {/* Pickup Card */}
             <section className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
               <div className="flex items-start gap-gutter-sm">

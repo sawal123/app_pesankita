@@ -28,21 +28,24 @@ export default function MerchantMenusPage() {
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("Semua");
 
-  const loadMenus = useCallback(async () => {
-    if (!activeBranch) return;
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const data = await getBranchMenus(activeBranch.id);
-      setMenus(data);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memuat daftar menu."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [activeBranch]);
+  const loadMenus = useCallback(
+    async (silent = false) => {
+      if (!activeBranch) return;
+      if (!silent) setLoading(true);
+      setErrorMsg(null);
+      try {
+        const data = await getBranchMenus(activeBranch.id);
+        setMenus(data);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Gagal memuat daftar menu."
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [activeBranch]
+  );
 
   useEffect(() => {
     if (activeBranch) {
@@ -99,7 +102,7 @@ export default function MerchantMenusPage() {
   }
 
   return (
-    <MobileShell className="pb-24">
+    <MobileShell className="pb-24" onRefresh={() => loadMenus(true)}>
       <header className="px-page-margin pt-gutter-xl pb-gutter-md border-b border-light-outline-variant bg-light-surface sticky top-0 z-10 flex flex-col gap-gutter-md">
         <div className="flex items-center justify-between">
           <div className="min-w-0">
@@ -209,7 +212,7 @@ export default function MerchantMenusPage() {
                       {item.name}
                     </h2>
                     <Link
-                      href={`/merchant/menus/${item.id}/edit`}
+                      href={`/merchant/menus/edit?id=${item.id}`}
                       aria-label={`Edit ${item.name}`}
                       className="p-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface shrink-0"
                     >

@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Mail,
   Lock,
@@ -14,13 +14,27 @@ import {
   CheckCircle2,
   Loader2,
 } from "lucide-react";
+import { Capacitor } from "@capacitor/core";
+import { Browser } from "@capacitor/browser";
 import { MobileShell } from "@/components/ui/MobileShell";
+import { NATIVE_AUTH_CALLBACK_URL } from "@/components/capacitor/CapacitorBridge";
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "@/lib/store/auth-context";
 import type { Profile } from "@/types/database";
 
 export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={<div className="p-6 text-center text-sm">Memuat halaman...</div>}
+    >
+      <LoginContent />
+    </Suspense>
+  );
+}
+
+function LoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { user, profile, loading: authLoading } = useAuth();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [showPassword, setShowPassword] = useState(false);
@@ -37,6 +51,7 @@ export default function LoginPage() {
 
   const redirectByRole = useCallback(
     (p: Profile | null) => {
+      const nextPath = searchParams.get("next");
       if (p?.is_admin) {
         router.push("/admin");
       } else if (p?.is_merchant) {
@@ -44,11 +59,19 @@ export default function LoginPage() {
       } else if (p?.is_driver) {
         router.push("/driver");
       } else {
-        router.push("/");
+        router.push(nextPath && nextPath.startsWith("/") ? nextPath : "/");
       }
     },
-    [router]
+    [router, searchParams]
   );
+
+  useEffect(() => {
+    const authErr = searchParams.get("auth_error");
+    if (authErr) {
+      setErrorMsg(authErr);
+      setGoogleLoading(false);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     if (!authLoading && user && profile) {
@@ -60,6 +83,31 @@ export default function LoginPage() {
     setErrorMsg(null);
     setGoogleLoading(true);
     try {
+      if (Capacitor.isNativePlatform()) {
+        const { data, error } = await supabase.auth.signInWithOAuth({
+          provider: "google",
+          options: {
+            redirectTo: NATIVE_AUTH_CALLBACK_URL,
+            skipBrowserRedirect: true,
+          },
+        });
+        if (error) throw error;
+        if (!data?.url) {
+          throw new Error("URL login Google tidak tersedia.");
+        }
+
+        const finishedHandle = await Browser.addListener("browserFinished", () => {
+          setGoogleLoading(false);
+          finishedHandle.remove();
+        });
+
+        await Browser.open({
+          url: data.url,
+          presentationStyle: "popover",
+        });
+        return;
+      }
+
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
@@ -113,11 +161,33 @@ export default function LoginPage() {
         });
         if (error) throw error;
 
+        let profileWarning: string | null = null;
+
         if (data.user && phone.trim()) {
-          await supabase
+          const { error: profileErr } = await supabase
             .from("profiles")
             .update({ full_name: fullName.trim(), phone: phone.trim() })
             .eq("id", data.user.id);
+
+          if (profileErr) {
+            if ((profileErr as { code?: string }).code === "23505") {
+              profileWarning =
+                "Pendaftaran berhasil, tetapi nomor HP sudah terdaftar pengguna lain. Ubah nomor di menu Profil setelah masuk.";
+            } else {
+              profileWarning =
+                "Pendaftaran berhasil, tetapi profil belum tersimpan sepenuhnya. Lengkapi di menu Profil.";
+            }
+          }
+        }
+
+        if (profileWarning) {
+          setErrorMsg(profileWarning);
+          if (data.session) {
+            router.push("/profile");
+            return;
+          }
+          setMode("login");
+          return;
         }
 
         if (data.session) {

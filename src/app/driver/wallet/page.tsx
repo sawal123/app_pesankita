@@ -7,6 +7,8 @@ import { BottomNav } from "@/components/ui/BottomNav";
 import { DriverStateGate } from "@/components/driver/DriverStateGate";
 import { useDriverContext } from "@/lib/store/use-driver-context";
 import {
+  calculatePaymentMethodFee,
+  getActivePaymentMethods,
   getDriverTopupRequests,
   getDriverWalletLogs,
   requestDriverTopup,
@@ -14,7 +16,11 @@ import {
 } from "@/lib/supabase/queries/driver";
 import { getPublicPlatformSettings } from "@/lib/supabase/queries/customer";
 import { formatIDR } from "@/lib/utils/format";
-import type { DriverTopupRequest, DriverWalletLog } from "@/types/database";
+import type {
+  DriverTopupRequest,
+  DriverWalletLog,
+  PaymentMethodMaster,
+} from "@/types/database";
 
 const PRESETS = [50000, 100000, 200000];
 
@@ -30,6 +36,10 @@ export default function DriverWalletPage() {
 
   const [logs, setLogs] = useState<DriverWalletLog[]>([]);
   const [topupRequests, setTopupRequests] = useState<DriverTopupRequest[]>([]);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodMaster[]>(
+    []
+  );
+  const [selectedMethodId, setSelectedMethodId] = useState<string>("");
   const [minDeposit, setMinDeposit] = useState(0);
   const [loadingLogs, setLoadingLogs] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -46,14 +56,21 @@ export default function DriverWalletPage() {
       if (!silent) setLoadingLogs(true);
       setErrorMsg(null);
       try {
-        const [logData, requestData, settings] = await Promise.all([
+        const [logData, requestData, settings, methods] = await Promise.all([
           getDriverWalletLogs(driver.id),
           getDriverTopupRequests(driver.id),
           getPublicPlatformSettings(),
+          getActivePaymentMethods(),
         ]);
         setLogs(logData);
         setTopupRequests(requestData);
         setMinDeposit(Number(settings.driver_min_deposit ?? 0));
+        setPaymentMethods(methods);
+        if (methods.length > 0) {
+          setSelectedMethodId((prev) =>
+            prev && methods.some((m) => m.id === prev) ? prev : methods[0].id
+          );
+        }
       } catch (err) {
         setErrorMsg(
           err instanceof Error ? err.message : "Gagal memuat riwayat dompet."
@@ -71,6 +88,17 @@ export default function DriverWalletPage() {
     }
   }, [driver, loadLogs]);
 
+  const selectedMethod =
+    paymentMethods.find((m) => m.id === selectedMethodId) ??
+    paymentMethods[0] ??
+    null;
+  const parsedAmount = Number(amountInput) || 0;
+  const estimatedFee =
+    modalType === "topup"
+      ? calculatePaymentMethodFee(parsedAmount, selectedMethod)
+      : 0;
+  const totalPayable = parsedAmount + estimatedFee;
+
   const handleTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!modalType || !driver) return;
@@ -81,18 +109,51 @@ export default function DriverWalletPage() {
       return;
     }
 
+    if (modalType === "topup" && selectedMethod) {
+      if (amount < Number(selectedMethod.min_amount)) {
+        setErrorMsg(
+          `Minimal top-up untuk ${selectedMethod.name} adalah ${formatIDR(
+            Number(selectedMethod.min_amount)
+          )}.`
+        );
+        return;
+      }
+      if (
+        selectedMethod.max_amount != null &&
+        amount > Number(selectedMethod.max_amount)
+      ) {
+        setErrorMsg(
+          `Maksimal top-up untuk ${selectedMethod.name} adalah ${formatIDR(
+            Number(selectedMethod.max_amount)
+          )}.`
+        );
+        return;
+      }
+    }
+
     setSubmitting(true);
     setErrorMsg(null);
     setInfoMsg(null);
     try {
       if (modalType === "topup") {
+        const autoNote = [
+          selectedMethod ? selectedMethod.name : null,
+          noteInput.trim() || null,
+        ]
+          .filter(Boolean)
+          .join(" • ");
         await requestDriverTopup(
           driver.id,
           amount,
-          noteInput.trim() || undefined
+          autoNote || undefined,
+          selectedMethod
         );
         setInfoMsg(
-          "Pengajuan top-up terkirim. Saldo bertambah setelah admin memverifikasi transfer."
+          selectedMethod
+            ? `Pengajuan top-up via ${selectedMethod.name} (${formatIDR(
+                totalPayable
+              )}) terkirim.`
+            : "Pengajuan top-up terkirim. Saldo bertambah setelah admin memverifikasi transfer."
         );
         setModalType(null);
         setNoteInput("");
@@ -369,6 +430,73 @@ export default function DriverWalletPage() {
                   </span>
                 ) : null}
               </label>
+
+              {modalType === "topup" && paymentMethods.length > 0 ? (
+                <div className="flex flex-col gap-1.5">
+                  <span className="font-label text-label-sm text-light-on-surface">
+                    Metode Pembayaran
+                  </span>
+                  <div className="grid grid-cols-1 gap-2">
+                    {paymentMethods.map((m) => {
+                      const active = selectedMethod?.id === m.id;
+                      const feeLabel =
+                        m.fee_type === "percent"
+                          ? `${Number(m.fee_value)}%`
+                          : formatIDR(Number(m.fee_value));
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setSelectedMethodId(m.id)}
+                          className={`rounded-xl border px-3 py-2.5 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                            active
+                              ? "border-ink bg-brand-gold/15"
+                              : "border-light-outline-variant bg-light-surface-container-low"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="font-label text-label-md text-light-on-surface truncate">
+                              {m.name}
+                            </p>
+                            {m.description ? (
+                              <p className="font-body text-[11px] text-light-on-surface-variant truncate">
+                                {m.description}
+                              </p>
+                            ) : null}
+                          </div>
+                          <span className="font-mono text-[11px] text-light-on-surface-variant shrink-0">
+                            Fee {feeLabel}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              {modalType === "topup" && parsedAmount > 0 && selectedMethod ? (
+                <div className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-3 flex flex-col gap-1 text-body-sm">
+                  <div className="flex justify-between text-light-on-surface-variant">
+                    <span>Saldo Masuk</span>
+                    <span className="tabular-nums">{formatIDR(parsedAmount)}</span>
+                  </div>
+                  <div className="flex justify-between text-light-on-surface-variant">
+                    <span>
+                      Biaya {selectedMethod.provider === "midtrans" ? "Midtrans" : "Admin"} (
+                      {selectedMethod.fee_type === "percent"
+                        ? `${Number(selectedMethod.fee_value)}%`
+                        : "Tetap"}
+                      )
+                    </span>
+                    <span className="tabular-nums">{formatIDR(estimatedFee)}</span>
+                  </div>
+                  <div className="h-px bg-light-outline-variant my-0.5" />
+                  <div className="flex justify-between font-label text-label-md text-light-on-surface">
+                    <span>Total Bayar</span>
+                    <span className="tabular-nums">{formatIDR(totalPayable)}</span>
+                  </div>
+                </div>
+              ) : null}
 
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-sm text-light-on-surface">

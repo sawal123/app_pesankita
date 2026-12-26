@@ -8,6 +8,9 @@ import type {
   Merchant,
   MerchantBranch,
   Order,
+  PaymentFeeType,
+  PaymentMethodMaster,
+  PaymentProvider,
   PlatformSettings,
   VehicleType,
 } from "@/types/database";
@@ -709,4 +712,107 @@ export async function toggleAdminUserBlock(
     }
     throw error;
   }
+}
+
+// ============================================================================
+// MASTER METODE PEMBAYARAN (/admin/payments)
+// ============================================================================
+export async function getAdminPaymentMethods(): Promise<PaymentMethodMaster[]> {
+  const { data, error } = await supabase
+    .from("payment_methods")
+    .select("*")
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true });
+
+  if (error) throw error;
+  return (data ?? []) as PaymentMethodMaster[];
+}
+
+export async function createAdminPaymentMethod(input: {
+  code: string;
+  name: string;
+  provider: PaymentProvider;
+  midtrans_payment_type?: string | null;
+  fee_type: PaymentFeeType;
+  fee_value: number;
+  min_amount: number;
+  max_amount?: number | null;
+  description?: string | null;
+  sort_order?: number;
+  is_active?: boolean;
+}): Promise<PaymentMethodMaster> {
+  const { data, error } = await supabase
+    .from("payment_methods")
+    .insert({
+      code: input.code.trim().toLowerCase(),
+      name: input.name.trim(),
+      provider: input.provider,
+      midtrans_payment_type:
+        input.provider === "midtrans"
+          ? input.midtrans_payment_type?.trim().toLowerCase() || null
+          : null,
+      fee_type: input.fee_type,
+      fee_value: input.fee_value,
+      min_amount: input.min_amount,
+      max_amount: input.max_amount ?? null,
+      description: input.description?.trim() || null,
+      sort_order: input.sort_order ?? 0,
+      is_active: input.is_active ?? true,
+    })
+    .select("*")
+    .single();
+
+  if (error) {
+    if (error.code === "23505") {
+      throw new Error(`Kode metode "${input.code}" sudah digunakan.`);
+    }
+    throw new Error(error.message || "Gagal menambah metode pembayaran.");
+  }
+  return data as PaymentMethodMaster;
+}
+
+export async function updateAdminPaymentMethod(
+  id: string,
+  payload: Partial<
+    Pick<
+      PaymentMethodMaster,
+      | "code"
+      | "name"
+      | "provider"
+      | "midtrans_payment_type"
+      | "fee_type"
+      | "fee_value"
+      | "min_amount"
+      | "max_amount"
+      | "description"
+      | "sort_order"
+      | "is_active"
+    >
+  >
+): Promise<PaymentMethodMaster> {
+  const { data, error } = await supabase
+    .from("payment_methods")
+    .update({
+      ...payload,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", id)
+    .select("*")
+    .single();
+
+  if (error) {
+    if (error.code === "23505") {
+      throw new Error(`Kode metode "${payload.code}" sudah digunakan.`);
+    }
+    throw new Error(error.message || "Gagal memperbarui metode pembayaran.");
+  }
+  return data as PaymentMethodMaster;
+}
+
+export async function deleteAdminPaymentMethod(id: string): Promise<void> {
+  const { error } = await supabase
+    .from("payment_methods")
+    .delete()
+    .eq("id", id);
+  if (error) throw new Error(error.message || "Gagal menghapus metode pembayaran.");
 }

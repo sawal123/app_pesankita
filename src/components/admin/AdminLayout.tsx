@@ -16,6 +16,7 @@ import {
   X,
   Images,
   Users,
+  CreditCard,
 } from "lucide-react";
 import { useAuth } from "@/lib/store/auth-context";
 
@@ -25,6 +26,7 @@ const ADMIN_NAV = [
   { label: "Mitra Driver", shortLabel: "Driver", href: "/admin/drivers", icon: Bike },
   { label: "Mitra Warung", shortLabel: "Warung", href: "/admin/merchants", icon: Store },
   { label: "Pengguna", shortLabel: "User", href: "/admin/users", icon: Users },
+  { label: "Pembayaran", shortLabel: "Bayar", href: "/admin/payments", icon: CreditCard },
   { label: "Hero Beranda", shortLabel: "Hero", href: "/admin/hero-slides", icon: Images },
   { label: "Pengaturan Tarif", shortLabel: "Tarif", href: "/admin/settings", icon: SlidersHorizontal },
 ];

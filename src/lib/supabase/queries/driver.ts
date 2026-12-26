@@ -7,6 +7,7 @@ import type {
   MerchantBranch,
   Order,
   OrderItem,
+  PaymentMethodMaster,
   VehicleType,
 } from "@/types/database";
 
@@ -329,22 +330,57 @@ export async function getDriverTopupRequests(
   return (data ?? []) as DriverTopupRequest[];
 }
 
+export async function getActivePaymentMethods(): Promise<
+  PaymentMethodMaster[]
+> {
+  const { data, error } = await supabase
+    .from("payment_methods")
+    .select("*")
+    .eq("is_active", true)
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: true });
+
+  if (error) return [];
+  return (data ?? []) as PaymentMethodMaster[];
+}
+
+export function calculatePaymentMethodFee(
+  amount: number,
+  method: Pick<PaymentMethodMaster, "fee_type" | "fee_value"> | null
+): number {
+  if (!method || !Number.isFinite(amount) || amount <= 0) return 0;
+  const val = Number(method.fee_value ?? 0);
+  if (method.fee_type === "percent") {
+    return Math.round((amount * val) / 100);
+  }
+  return Math.round(val);
+}
+
 export async function requestDriverTopup(
   driverId: string,
   amount: number,
-  note?: string
+  note?: string,
+  paymentMethod?: PaymentMethodMaster | null
 ): Promise<DriverTopupRequest> {
+  const feeAmount = paymentMethod
+    ? calculatePaymentMethodFee(amount, paymentMethod)
+    : 0;
+  const totalPayable = amount + feeAmount;
+
   const { data, error } = await supabase
     .from("driver_topup_requests")
     .insert({
       driver_id: driverId,
       amount,
       note: note?.trim() || null,
+      payment_method_id: paymentMethod?.id ?? null,
+      fee_amount: feeAmount,
+      total_payable: totalPayable,
     })
     .select("*")
     .single();
 
-  if (error) throw error;
+  if (error) throw new Error(error.message || "Gagal mengirim pengajuan top-up.");
   return data as DriverTopupRequest;
 }
 

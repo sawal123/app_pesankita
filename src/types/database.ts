@@ -183,7 +183,32 @@ export interface DriverTopupRequest {
   reviewed_by: string | null;
   reviewed_at: string | null;
   review_note: string | null;
+  payment_method_id?: string | null;
+  fee_amount?: number;
+  total_payable?: number | null;
+  provider_order_id?: string | null;
+  payment_url?: string | null;
   created_at: string;
+}
+
+export type PaymentProvider = "midtrans" | "manual";
+export type PaymentFeeType = "percent" | "fixed";
+
+export interface PaymentMethodMaster {
+  id: string;
+  code: string;
+  name: string;
+  provider: PaymentProvider;
+  midtrans_payment_type: string | null;
+  fee_type: PaymentFeeType;
+  fee_value: number;
+  min_amount: number;
+  max_amount: number | null;
+  description: string | null;
+  sort_order: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface HeroSlide {

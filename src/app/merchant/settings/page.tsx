@@ -12,6 +12,10 @@ import {
   Store,
   Image as ImageIcon,
   LogOut,
+  ShoppingBag,
+  Bike,
+  Shield,
+  ChevronRight,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
@@ -25,7 +29,7 @@ import {
 } from "@/lib/supabase/queries/merchant";
 
 export default function MerchantSettingsPage() {
-  const { signOut } = useAuth();
+  const { profile, signOut } = useAuth();
   const {
     user,
     loading: ctxLoading,
@@ -449,6 +453,65 @@ export default function MerchantSettingsPage() {
             <span>{saving ? "Menyimpan..." : "Simpan Pengaturan Warung"}</span>
           </button>
         </form>
+
+        {/* Pindah Mode Aplikasi */}
+        <section className="flex flex-col gap-gutter-sm pt-gutter-md border-t border-light-outline-variant">
+          <h2 className="font-headline text-title-md text-light-on-surface">
+            Pindah Mode Aplikasi
+          </h2>
+          <Link
+            href="/"
+            className="rounded-xl bg-ink text-on-ink p-gutter-md flex items-center justify-between gap-gutter-md"
+          >
+            <div className="flex items-center gap-gutter-md">
+              <span className="w-10 h-10 rounded-full bg-brand-gold/20 text-brand-gold flex items-center justify-center shrink-0">
+                <ShoppingBag className="w-5 h-5" />
+              </span>
+              <div>
+                <p className="font-label text-label-lg">Mode Pembeli</p>
+                <p className="font-body text-body-sm text-on-ink/80">
+                  Pesan makanan &amp; lihat pesanan pribadi
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-5 h-5 text-brand-gold shrink-0" />
+          </Link>
+
+          {profile?.is_driver ? (
+            <Link
+              href="/driver"
+              className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md"
+            >
+              <div className="flex items-center gap-gutter-md">
+                <span className="w-10 h-10 rounded-full bg-light-surface border border-light-outline-variant flex items-center justify-center shrink-0">
+                  <Bike className="w-5 h-5 text-light-primary" />
+                </span>
+                <div>
+                  <p className="font-label text-label-md text-light-on-surface">
+                    Mode Mitra Driver
+                  </p>
+                  <p className="font-body text-body-sm text-light-on-surface-variant">
+                    Ambil &amp; antar pesanan pelanggan
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-light-on-surface-variant shrink-0" />
+            </Link>
+          ) : null}
+
+          {profile?.is_admin ? (
+            <Link
+              href="/admin"
+              className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex items-center justify-between"
+            >
+              <span className="inline-flex items-center gap-gutter-sm font-label text-label-md text-light-on-surface">
+                <Shield className="w-4 h-4 text-light-primary" />
+                Buka Admin Panel Pusat
+              </span>
+              <ChevronRight className="w-4 h-4 text-light-on-surface-variant" />
+            </Link>
+          ) : null}
+        </section>
       </main>
 
       <BottomNav role="merchant" />

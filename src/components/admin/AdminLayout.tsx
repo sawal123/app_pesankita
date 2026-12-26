@@ -108,8 +108,11 @@ export function AdminLayout({
     router.push("/login");
   };
 
+  const normalizedPath = (pathname || "/").replace(/\/+$/, "") || "/";
   const isNavActive = (href: string) =>
-    href === "/admin" ? pathname === "/admin" : pathname.startsWith(href);
+    href === "/admin"
+      ? normalizedPath === "/admin"
+      : normalizedPath === href || normalizedPath.startsWith(`${href}/`);
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
@@ -141,16 +144,24 @@ export function AdminLayout({
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={active ? "page" : undefined}
                   className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm transition-colors ${
                     active
-                      ? "bg-orange-50 text-orange-600 font-semibold"
-                      : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium"
+                      ? "bg-orange-50 text-orange-700 font-bold border border-orange-200/80 shadow-2xs"
+                      : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium border border-transparent"
                   }`}
                 >
                   <span className="flex items-center gap-3">
-                    <Icon className="w-4 h-4 shrink-0" />
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        active ? "text-orange-600" : ""
+                      }`}
+                    />
                     <span>{item.label}</span>
                   </span>
+                  {active ? (
+                    <span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" />
+                  ) : null}
                 </Link>
               );
             })}
@@ -233,7 +244,10 @@ export function AdminLayout({
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Navigasi Admin Mobile"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-20 bg-white border-t border-slate-200 px-1 py-2 grid grid-cols-6 gap-0.5"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-20 bg-white border-t border-slate-200 px-1 py-1.5 grid gap-0.5"
+        style={{
+          gridTemplateColumns: `repeat(${ADMIN_NAV.length}, minmax(0, 1fr))`,
+        }}
       >
         {ADMIN_NAV.map((item) => {
           const Icon = item.icon;
@@ -242,14 +256,23 @@ export function AdminLayout({
             <Link
               key={item.href}
               href={item.href}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl min-w-0 ${
+              aria-current={active ? "page" : undefined}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl min-w-0 transition-colors ${
                 active
-                  ? "text-orange-600 font-semibold"
+                  ? "text-orange-700 font-bold"
                   : "text-slate-500 hover:text-slate-800 font-medium"
               }`}
             >
-              <Icon className="w-5 h-5 shrink-0" />
-              <span className="text-[10px] truncate max-w-full">{item.shortLabel}</span>
+              <span
+                className={`inline-flex items-center justify-center rounded-full px-2.5 py-0.5 transition-colors ${
+                  active ? "bg-orange-100 text-orange-600" : "bg-transparent"
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+              </span>
+              <span className="text-[10px] truncate max-w-full">
+                {item.shortLabel}
+              </span>
             </Link>
           );
         })}
@@ -298,15 +321,25 @@ export function AdminLayout({
                     <Link
                       key={item.href}
                       href={item.href}
+                      aria-current={active ? "page" : undefined}
                       onClick={() => setDrawerOpen(false)}
-                      className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm ${
+                      className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm ${
                         active
-                          ? "bg-orange-50 text-orange-600 font-semibold"
-                          : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium"
+                          ? "bg-orange-50 text-orange-700 font-bold border border-orange-200/80"
+                          : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium border border-transparent"
                       }`}
                     >
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span>{item.label}</span>
+                      <span className="flex items-center gap-3">
+                        <Icon
+                          className={`w-4 h-4 shrink-0 ${
+                            active ? "text-orange-600" : ""
+                          }`}
+                        />
+                        <span>{item.label}</span>
+                      </span>
+                      {active ? (
+                        <span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" />
+                      ) : null}
                     </Link>
                   );
                 })}

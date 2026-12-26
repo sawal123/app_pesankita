@@ -44,39 +44,70 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { label: "Order", href: "/driver", icon: Bike },
     { label: "Aktif", href: "/driver/active", icon: Navigation },
     { label: "Dompet", href: "/driver/wallet", icon: Wallet },
-    { label: "Profil", href: "/profile", icon: User },
+    { label: "Profil", href: "/driver/profile", icon: User },
   ],
 };
 
+function normalizePathname(raw: string): string {
+  const cleaned = raw.replace(/\/+$/, "");
+  return cleaned === "" ? "/" : cleaned;
+}
+
 export function BottomNav({ role = "customer" }: { role?: Role }) {
-  const pathname = usePathname();
+  const rawPathname = usePathname();
+  const pathname = normalizePathname(rawPathname || "/");
   const items = NAV_BY_ROLE[role];
 
   return (
     <nav
       aria-label="Navigasi utama"
-      className="fixed bottom-0 left-0 right-0 z-30 max-w-md mx-auto bg-light-surface-container-lowest border-t border-light-outline-variant px-gutter-md py-gutter-sm grid items-center"
+      className="fixed bottom-0 left-0 right-0 z-30 max-w-md mx-auto bg-light-surface-container-lowest/95 backdrop-blur-sm border-t border-light-outline-variant px-gutter-sm py-2 grid items-center"
       style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
     >
       {items.map((item) => {
         const Icon = item.icon;
         const isActive =
-          item.href === "/" || item.href === "/merchant" || item.href === "/driver"
+          item.href === "/" ||
+          item.href === "/merchant" ||
+          item.href === "/driver"
             ? pathname === item.href
-            : pathname.startsWith(item.href);
+            : item.href === "/profile"
+              ? pathname === "/profile" ||
+                (pathname.startsWith("/profile/") &&
+                  !items.some(
+                    (other) =>
+                      other.href !== "/profile" &&
+                      pathname.startsWith(other.href)
+                  ))
+              : pathname === item.href || pathname.startsWith(`${item.href}/`);
 
         return (
           <Link
             key={item.href}
             href={item.href}
-            className={`flex flex-col items-center gap-gutter-xs transition-colors ${
+            aria-current={isActive ? "page" : undefined}
+            className={`relative flex flex-col items-center gap-1 py-0.5 transition-colors ${
               isActive
-                ? "text-light-on-surface font-semibold"
+                ? "text-light-on-surface"
                 : "text-light-on-surface-variant hover:text-light-on-surface"
             }`}
           >
-            <Icon className="w-5 h-5" />
-            <span className="font-label text-label-sm">{item.label}</span>
+            <span
+              className={`inline-flex items-center justify-center rounded-full px-3.5 py-1 transition-all ${
+                isActive
+                  ? "bg-brand-gold text-on-brand-gold shadow-2xs"
+                  : "bg-transparent"
+              }`}
+            >
+              <Icon className="w-5 h-5" />
+            </span>
+            <span
+              className={`font-label text-label-sm leading-none ${
+                isActive ? "font-bold text-ink" : "font-medium"
+              }`}
+            >
+              {item.label}
+            </span>
           </Link>
         );
       })}

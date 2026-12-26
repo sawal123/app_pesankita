@@ -555,6 +555,7 @@ export async function createMerchantOwnerAccount(input: {
   password: string;
   full_name: string;
   phone?: string;
+  role?: "merchant" | "driver";
 }): Promise<{ user_id: string; email: string; full_name: string }> {
   const { data, error } = await supabase.functions.invoke(
     "admin-create-merchant-owner",
@@ -564,6 +565,7 @@ export async function createMerchantOwnerAccount(input: {
         password: input.password,
         full_name: input.full_name.trim(),
         phone: input.phone?.trim() || undefined,
+        role: input.role ?? "merchant",
       },
     }
   );

@@ -34,6 +34,7 @@ export default function AdminSettingsPage() {
   const [perKmFee, setPerKmFee] = useState("2500");
   const [driverRadius, setDriverRadius] = useState("5");
   const [commissionPct, setCommissionPct] = useState("10");
+  const [appFeePct, setAppFeePct] = useState("10");
   const [minDeposit, setMinDeposit] = useState("20000");
   const [enableCod, setEnableCod] = useState(true);
   const [enableQris, setEnableQris] = useState(true);
@@ -56,6 +57,7 @@ export default function AdminSettingsPage() {
         setPerKmFee(String(data.per_km_fee));
         setDriverRadius(String(data.max_driver_radius_km));
         setCommissionPct(String(data.commission_percent));
+        setAppFeePct(String(data.app_fee_percent ?? 10));
         setMinDeposit(String(data.driver_min_deposit));
         setEnableCod(data.enable_cod);
         setEnableQris(data.enable_qris);
@@ -90,6 +92,7 @@ export default function AdminSettingsPage() {
     const parsedPerKmFee = Number(perKmFee);
     const parsedDriverRadius = Number(driverRadius);
     const parsedCommissionPct = Number(commissionPct);
+    const parsedAppFeePct = Number(appFeePct);
     const parsedMinDeposit = Number(minDeposit);
 
     if (
@@ -98,12 +101,14 @@ export default function AdminSettingsPage() {
       !perKmFee.trim() ||
       !driverRadius.trim() ||
       !commissionPct.trim() ||
+      !appFeePct.trim() ||
       !minDeposit.trim() ||
       !Number.isFinite(parsedBaseDistance) ||
       !Number.isFinite(parsedBaseFee) ||
       !Number.isFinite(parsedPerKmFee) ||
       !Number.isFinite(parsedDriverRadius) ||
       !Number.isFinite(parsedCommissionPct) ||
+      !Number.isFinite(parsedAppFeePct) ||
       !Number.isFinite(parsedMinDeposit)
     ) {
       setFeedback({
@@ -142,6 +147,14 @@ export default function AdminSettingsPage() {
       return;
     }
 
+    if (parsedAppFeePct < 0 || parsedAppFeePct > 100) {
+      setFeedback({
+        type: "error",
+        text: "Biaya layanan harus berada di antara 0% sampai 100%.",
+      });
+      return;
+    }
+
     if (!enableCod && !enableQris) {
       setFeedback({
         type: "error",
@@ -158,6 +171,7 @@ export default function AdminSettingsPage() {
         per_km_fee: parsedPerKmFee,
         max_driver_radius_km: parsedDriverRadius,
         commission_percent: parsedCommissionPct,
+        app_fee_percent: parsedAppFeePct,
         driver_min_deposit: parsedMinDeposit,
         enable_cod: enableCod,
         enable_qris: enableQris,
@@ -301,20 +315,44 @@ export default function AdminSettingsPage() {
               </label>
             </div>
 
-            <label className="flex flex-col gap-1.5">
-              <span className="text-xs font-semibold text-slate-700">
-                Komisi Platform (%)
-              </span>
-              <input
-                type="number"
-                min="0"
-                max="100"
-                required
-                value={commissionPct}
-                onChange={(e) => setCommissionPct(e.target.value)}
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums"
-              />
-            </label>
+            <div className="grid grid-cols-2 gap-4">
+              <label className="flex flex-col gap-1.5">
+                <span className="text-xs font-semibold text-slate-700">
+                  Komisi Platform (%)
+                </span>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  required
+                  value={commissionPct}
+                  onChange={(e) => setCommissionPct(e.target.value)}
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums"
+                />
+                <span className="text-[11px] text-slate-500">
+                  Dipotong dari ongkir driver.
+                </span>
+              </label>
+
+              <label className="flex flex-col gap-1.5">
+                <span className="text-xs font-semibold text-slate-700">
+                  Biaya Layanan (% Ongkir)
+                </span>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.5"
+                  required
+                  value={appFeePct}
+                  onChange={(e) => setAppFeePct(e.target.value)}
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums"
+                />
+                <span className="text-[11px] text-slate-500">
+                  Dibayar pelanggan (% dari ongkos kirim).
+                </span>
+              </label>
+            </div>
 
             <label className="flex flex-col gap-1.5">
               <span className="text-xs font-semibold text-slate-700">

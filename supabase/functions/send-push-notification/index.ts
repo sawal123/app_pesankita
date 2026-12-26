@@ -239,8 +239,7 @@ Deno.serve(async (req) => {
     payload.event === "order_updated" &&
     !payload.driver_id &&
     (payload.status === "cooking" || payload.status === "ready") &&
-    payload.status !== payload.old_status &&
-    payload.old_status !== "cooking";
+    payload.status !== payload.old_status;
 
   if (becameAvailableForDriver) {
     const { data: settings } = await supabase

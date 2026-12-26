@@ -2,6 +2,7 @@ package id.kitapesan.app;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.webkit.JavascriptInterface;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -9,6 +10,11 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         OrderAlarmHelper.ensureUrgentChannel(this);
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge()
+                .getWebView()
+                .addJavascriptInterface(new AlarmJsBridge(), "KitaPesanAlarm");
+        }
         handleAlarmIntent(getIntent());
     }
 
@@ -22,6 +28,18 @@ public class MainActivity extends BridgeActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         handleAlarmIntent(intent);
+    }
+
+    private class AlarmJsBridge {
+        @JavascriptInterface
+        public void play() {
+            OrderAlarmHelper.playAlarmSoundAndVibrate(getApplicationContext());
+        }
+
+        @JavascriptInterface
+        public void stop() {
+            OrderAlarmHelper.stopAlarm();
+        }
     }
 
     private void handleAlarmIntent(Intent intent) {

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <application
         android:allowBackup="true"
@@ -30,6 +31,11 @@
             </intent-filter>
 
         </activity>
+
+        <!-- Hapus MessagingService bawaan Capacitor agar Firebase selalu mengarahkan pesan ke KitaPesanMessagingService -->
+        <service
+            android:name="com.capacitorjs.plugins.pushnotifications.MessagingService"
+            tools:node="remove" />
 
         <service
             android:name=".KitaPesanMessagingService"

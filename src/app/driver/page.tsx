@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -31,6 +31,7 @@ import {
 } from "@/lib/supabase/queries/driver";
 import { formatIDR } from "@/lib/utils/format";
 import { haversineKm } from "@/lib/utils/distance";
+import { playOrderAlarm, stopOrderAlarm } from "@/lib/utils/order-sound";
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -60,6 +61,7 @@ export default function DriverHomePage() {
   const [loadingData, setLoadingData] = useState(true);
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const knownOrderIdsRef = useRef<Set<string> | null>(null);
 
   const loadDashboardData = useCallback(async () => {
     if (!driver || driver.status !== "active") return;
@@ -75,6 +77,18 @@ export default function DriverHomePage() {
       setAvailableOrders(avail);
       setActiveOrder(active);
       setNearbyBranches(branches);
+
+      // Bunyikan dering alarm jika ada order baru masuk saat driver sedang online
+      const incomingIds = new Set(avail.map((o) => o.id));
+      if (knownOrderIdsRef.current !== null && driver.is_online && !active) {
+        const hasNewOrder = avail.some(
+          (o) => !knownOrderIdsRef.current!.has(o.id)
+        );
+        if (hasNewOrder) {
+          playOrderAlarm();
+        }
+      }
+      knownOrderIdsRef.current = incomingIds;
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : "Gagal memuat data order."
@@ -147,6 +161,7 @@ export default function DriverHomePage() {
   };
 
   const handleClaimOrder = async (orderId: string) => {
+    stopOrderAlarm();
     setClaimingId(orderId);
     setActionError(null);
     try {

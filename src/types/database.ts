@@ -151,6 +151,7 @@ export interface PlatformSettings {
   per_km_fee: number;
   max_driver_radius_km: number;
   commission_percent: number;
+  app_fee_percent?: number;
   driver_min_deposit: number;
   enable_cod: boolean;
   enable_qris: boolean;

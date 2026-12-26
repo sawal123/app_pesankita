@@ -140,7 +140,8 @@ export default function CheckoutPage() {
     return baseFee + extraKm * perKm;
   }, [settings, distanceKm]);
 
-  const serviceFee = 2000;
+  const appFeePercent = Number(settings?.app_fee_percent ?? 10);
+  const serviceFee = Math.round((deliveryFee * appFeePercent) / 100);
 
   const activePromo = useMemo(
     () => promos.find((p) => p.id === selectedPromoId) ?? null,
@@ -569,7 +570,7 @@ export default function CheckoutPage() {
             <span className="tabular-nums">{formatIDR(deliveryFee)}</span>
           </div>
           <div className="flex justify-between font-body text-body-md text-light-on-surface-variant">
-            <span>Biaya Layanan</span>
+            <span>Biaya Layanan ({appFeePercent}%)</span>
             <span className="tabular-nums">{formatIDR(serviceFee)}</span>
           </div>
           {discount > 0 ? (

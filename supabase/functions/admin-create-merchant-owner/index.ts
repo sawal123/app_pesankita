@@ -97,12 +97,14 @@ Deno.serve(async (req: Request) => {
       password?: string;
       full_name?: string;
       phone?: string;
+      role?: "merchant" | "driver";
     };
 
     const email = (body.email ?? "").trim().toLowerCase();
     const password = body.password ?? "";
     const fullName = (body.full_name ?? "").trim();
     const phone = (body.phone ?? "").trim() || null;
+    const role = body.role === "driver" ? "driver" : "merchant";
 
     if (!fullName) {
       return json({ error: "Nama pemilik warung wajib diisi." }, 400);
@@ -162,7 +164,19 @@ Deno.serve(async (req: Request) => {
 
     const newUserId = createPayload.id;
 
-    // 2. Pastikan baris public.profiles terisi lengkap & flag is_merchant aktif
+    // 2. Pastikan baris public.profiles terisi lengkap & flag peran aktif
+    const profilePayload: Record<string, unknown> = {
+      id: newUserId,
+      full_name: fullName,
+      phone,
+      is_customer: true,
+    };
+    if (role === "driver") {
+      profilePayload.is_driver = true;
+    } else {
+      profilePayload.is_merchant = true;
+    }
+
     const upsertRes = await fetch(
       `${SUPABASE_URL}/rest/v1/profiles?on_conflict=id`,
       {
@@ -171,13 +185,7 @@ Deno.serve(async (req: Request) => {
           ...adminHeaders(),
           Prefer: "resolution=merge-duplicates,return=minimal",
         },
-        body: JSON.stringify({
-          id: newUserId,
-          full_name: fullName,
-          phone,
-          is_customer: true,
-          is_merchant: true,
-        }),
+        body: JSON.stringify(profilePayload),
       }
     );
 

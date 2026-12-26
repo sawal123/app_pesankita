@@ -9,6 +9,7 @@ import { PushNotifications } from "@capacitor/push-notifications";
 import { BellRing, X } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "@/lib/store/auth-context";
+import { playOrderAlarm, stopOrderAlarm } from "@/lib/utils/order-sound";
 
 export const NATIVE_AUTH_CALLBACK_URL = "id.kitapesan.app://auth-callback";
 
@@ -239,6 +240,9 @@ export function CapacitorBridge() {
               const body =
                 notification.body ||
                 (typeof data.body === "string" ? data.body : "");
+              if (data.urgent === "true") {
+                playOrderAlarm();
+              }
               setForegroundNotif({
                 title,
                 body,
@@ -290,6 +294,7 @@ export function CapacitorBridge() {
             type="button"
             onClick={() => {
               const target = foregroundNotif.route;
+              stopOrderAlarm();
               setForegroundNotif(null);
               if (target && target.startsWith("/")) {
                 router.push(target);
@@ -309,7 +314,10 @@ export function CapacitorBridge() {
           <button
             type="button"
             aria-label="Tutup notifikasi"
-            onClick={() => setForegroundNotif(null)}
+            onClick={() => {
+              stopOrderAlarm();
+              setForegroundNotif(null);
+            }}
             className="p-1 text-slate-400 hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />

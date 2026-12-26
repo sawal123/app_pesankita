@@ -143,17 +143,8 @@ export function CapacitorBridge() {
       }
     );
 
-    const handleNativeNavigate = (e: Event) => {
-      const detail = (e as CustomEvent<string>).detail;
-      if (typeof detail === "string" && detail.startsWith("/")) {
-        router.push(detail);
-      }
-    };
-    window.addEventListener("kp:navigate", handleNativeNavigate);
-
     return () => {
       removed = true;
-      window.removeEventListener("kp:navigate", handleNativeNavigate);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       backListenerPromise.then((h) => {
         if (removed) h.remove();
@@ -230,18 +221,13 @@ export function CapacitorBridge() {
           PushNotifications.addListener(
             "pushNotificationReceived",
             (notification) => {
-              const data = (notification.data ?? {}) as Record<string, unknown>;
               const route =
-                typeof data.route === "string" ? data.route : undefined;
-              const title =
-                notification.title ||
-                (typeof data.title === "string" ? data.title : "Notifikasi Baru");
-              const body =
-                notification.body ||
-                (typeof data.body === "string" ? data.body : "");
+                typeof notification.data?.route === "string"
+                  ? notification.data.route
+                  : undefined;
               setForegroundNotif({
-                title,
-                body,
+                title: notification.title || "Notifikasi Baru",
+                body: notification.body || "",
                 route,
               });
               if (notifTimerRef.current) clearTimeout(notifTimerRef.current);

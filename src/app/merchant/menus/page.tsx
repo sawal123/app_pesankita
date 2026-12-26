@@ -2,75 +2,40 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import {
-  Plus,
-  Pencil,
-  Search,
-  Loader2,
-  UtensilsCrossed,
-  FolderKanban,
-  Trash2,
-  Check,
-  X,
-} from "lucide-react";
+import { Plus, Pencil, Search, Loader2, UtensilsCrossed } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { MerchantStateGate } from "@/components/merchant/MerchantStateGate";
 import { useMerchantContext } from "@/lib/store/use-merchant-context";
-import {
-  createMerchantCategory,
-  deleteMerchantCategory,
-  getBranchMenus,
-  getMerchantCategories,
-  updateMenu,
-  updateMerchantCategory,
-} from "@/lib/supabase/queries/merchant";
+import { getBranchMenus, updateMenu } from "@/lib/supabase/queries/merchant";
 import { formatIDR } from "@/lib/utils/format";
-import type { Menu, MerchantCategory } from "@/types/database";
+import type { Menu } from "@/types/database";
 
 export default function MerchantMenusPage() {
   const {
     user,
     loading: ctxLoading,
     error: ctxError,
-    allBranches,
     activeMerchant,
     activeBranch,
     reloadMerchants,
   } = useMerchantContext();
 
   const [menus, setMenus] = useState<Menu[]>([]);
-  const [masterCategories, setMasterCategories] = useState<MerchantCategory[]>(
-    []
-  );
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("Semua");
 
-  // Master Kategori Modal state
-  const [catModalOpen, setCatModalOpen] = useState(false);
-  const [newCatName, setNewCatName] = useState("");
-  const [editingCatId, setEditingCatId] = useState<string | null>(null);
-  const [editingCatName, setEditingCatName] = useState("");
-  const [catBusy, setCatBusy] = useState(false);
-  const [catError, setCatError] = useState<string | null>(null);
-
   const loadMenus = useCallback(
     async (silent = false) => {
-      if (!activeBranch || !activeMerchant) return;
+      if (!activeBranch) return;
       if (!silent) setLoading(true);
       setErrorMsg(null);
       try {
-        const [menuData, catData] = await Promise.all([
-          getBranchMenus(activeBranch.id),
-          getMerchantCategories(activeMerchant.id).catch(
-            () => [] as MerchantCategory[]
-          ),
-        ]);
-        setMenus(menuData);
-        setMasterCategories(catData);
+        const data = await getBranchMenus(activeBranch.id);
+        setMenus(data);
       } catch (err) {
         setErrorMsg(
           err instanceof Error ? err.message : "Gagal memuat daftar menu."
@@ -79,84 +44,8 @@ export default function MerchantMenusPage() {
         setLoading(false);
       }
     },
-    [activeBranch, activeMerchant]
+    [activeBranch]
   );
-
-  const handleAddCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeMerchant || !newCatName.trim()) return;
-    setCatBusy(true);
-    setCatError(null);
-    try {
-      const created = await createMerchantCategory(
-        activeMerchant.id,
-        newCatName.trim(),
-        masterCategories.length
-      );
-      setMasterCategories((prev) => [...prev, created]);
-      setNewCatName("");
-    } catch (err) {
-      setCatError(
-        err instanceof Error ? err.message : "Gagal menambah kategori."
-      );
-    } finally {
-      setCatBusy(false);
-    }
-  };
-
-  const handleSaveEditCategory = async (cat: MerchantCategory) => {
-    if (!activeMerchant || !editingCatName.trim()) return;
-    setCatBusy(true);
-    setCatError(null);
-    try {
-      const branchIds = allBranches
-        .filter((b) => b.merchant_id === activeMerchant.id)
-        .map((b) => b.id);
-      const updated = await updateMerchantCategory(cat.id, editingCatName, {
-        oldName: cat.name,
-        branchIds,
-      });
-      setMasterCategories((prev) =>
-        prev.map((c) => (c.id === cat.id ? updated : c))
-      );
-      setMenus((prev) =>
-        prev.map((m) =>
-          m.category === cat.name ? { ...m, category: updated.name } : m
-        )
-      );
-      if (categoryFilter === cat.name) setCategoryFilter(updated.name);
-      setEditingCatId(null);
-      setEditingCatName("");
-    } catch (err) {
-      setCatError(
-        err instanceof Error ? err.message : "Gagal mengubah nama kategori."
-      );
-    } finally {
-      setCatBusy(false);
-    }
-  };
-
-  const handleDeleteCategory = async (cat: MerchantCategory) => {
-    if (
-      !window.confirm(
-        `Hapus kategori "${cat.name}" dari master kategori? Menu yang sudah ada tetap aman.`
-      )
-    ) {
-      return;
-    }
-    setCatBusy(true);
-    setCatError(null);
-    try {
-      await deleteMerchantCategory(cat.id);
-      setMasterCategories((prev) => prev.filter((c) => c.id !== cat.id));
-    } catch (err) {
-      setCatError(
-        err instanceof Error ? err.message : "Gagal menghapus kategori."
-      );
-    } finally {
-      setCatBusy(false);
-    }
-  };
 
   useEffect(() => {
     if (activeBranch) {
@@ -184,13 +73,9 @@ export default function MerchantMenusPage() {
   };
 
   const categories = useMemo(() => {
-    const combined = [
-      ...masterCategories.map((c) => c.name),
-      ...menus.map((m) => m.category),
-    ].filter(Boolean);
-    const unique = Array.from(new Set(combined));
+    const unique = Array.from(new Set(menus.map((m) => m.category)));
     return ["Semua", ...unique];
-  }, [masterCategories, menus]);
+  }, [menus]);
 
   const filtered = useMemo(() => {
     return menus.filter((m) => {
@@ -217,13 +102,9 @@ export default function MerchantMenusPage() {
   }
 
   return (
-    <MobileShell
-      className="pb-24"
-      onRefresh={() => loadMenus(true)}
-      refreshDisabled={catModalOpen}
-    >
+    <MobileShell className="pb-24" onRefresh={() => loadMenus(true)}>
       <header className="px-page-margin pt-gutter-xl pb-gutter-md border-b border-light-outline-variant bg-light-surface sticky top-0 z-10 flex flex-col gap-gutter-md">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between">
           <div className="min-w-0">
             <h1 className="font-headline text-headline-lg text-light-on-surface">
               Kelola Menu &amp; Stok
@@ -232,27 +113,13 @@ export default function MerchantMenusPage() {
               {activeMerchant.name} • {activeBranch.branch_name}
             </p>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setCatError(null);
-                setEditingCatId(null);
-                setCatModalOpen(true);
-              }}
-              className="inline-flex items-center gap-1 rounded-full bg-light-surface-container-low border border-light-outline-variant text-light-on-surface px-3 py-2 font-label text-label-sm cursor-pointer"
-            >
-              <FolderKanban className="w-4 h-4" />
-              Kategori
-            </button>
-            <Link
-              href="/merchant/menus/new"
-              className="inline-flex items-center gap-1 rounded-full bg-brand-gold text-on-brand-gold px-gutter-md py-2 font-label text-label-sm shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              Tambah
-            </Link>
-          </div>
+          <Link
+            href="/merchant/menus/new"
+            className="inline-flex items-center gap-1 rounded-full bg-brand-gold text-on-brand-gold px-gutter-md py-2 font-label text-label-sm shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            Tambah
+          </Link>
         </div>
 
         <label className="flex items-center gap-gutter-sm rounded-full bg-light-surface-container-low border border-light-outline-variant px-gutter-md py-2">
@@ -382,155 +249,6 @@ export default function MerchantMenusPage() {
           })
         )}
       </main>
-
-      {catModalOpen ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-ink/50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-        >
-          <div className="w-full max-w-md bg-light-surface rounded-t-2xl sm:rounded-2xl p-page-margin flex flex-col gap-gutter-md max-h-[85dvh] overflow-y-auto shadow-xl">
-            <div className="flex items-center justify-between border-b border-light-outline-variant pb-3">
-              <div>
-                <h2 className="font-headline text-headline-md text-light-on-surface">
-                  Master Kategori Menu
-                </h2>
-                <p className="font-body text-body-sm text-light-on-surface-variant">
-                  Atur kategori yang tampil saat tambah atau edit menu.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCatModalOpen(false)}
-                aria-label="Tutup"
-                className="w-9 h-9 rounded-full bg-light-surface-container-low flex items-center justify-center text-light-on-surface cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {catError ? (
-              <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
-                {catError}
-              </div>
-            ) : null}
-
-            <form
-              onSubmit={handleAddCategory}
-              className="flex items-center gap-2"
-            >
-              <input
-                type="text"
-                value={newCatName}
-                onChange={(e) => setNewCatName(e.target.value)}
-                placeholder="Nama kategori baru (mis. Kopi Susu)"
-                className="flex-1 min-w-0 rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3 py-2.5 font-body text-body-sm focus:border-ink focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={catBusy || !newCatName.trim()}
-                className="inline-flex items-center gap-1 rounded-xl bg-brand-gold text-on-brand-gold px-3.5 py-2.5 font-label text-label-sm cursor-pointer disabled:opacity-50 shrink-0"
-              >
-                {catBusy ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Plus className="w-4 h-4" />
-                )}
-                Tambah
-              </button>
-            </form>
-
-            <div className="flex flex-col gap-2">
-              {masterCategories.length === 0 ? (
-                <div className="rounded-xl bg-light-surface-container-low border border-dashed border-light-outline-variant p-gutter-lg text-center font-body text-body-sm text-light-on-surface-variant">
-                  Belum ada master kategori khusus. Tambahkan kategori pertama
-                  warung Anda di atas.
-                </div>
-              ) : (
-                masterCategories.map((cat) => {
-                  const isEditing = editingCatId === cat.id;
-                  const count = menus.filter(
-                    (m) => m.category === cat.name
-                  ).length;
-
-                  return (
-                    <div
-                      key={cat.id}
-                      className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3 py-2.5 flex items-center justify-between gap-2"
-                    >
-                      {isEditing ? (
-                        <div className="flex-1 flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={editingCatName}
-                            onChange={(e) => setEditingCatName(e.target.value)}
-                            autoFocus
-                            className="flex-1 min-w-0 rounded-lg bg-light-surface border border-ink px-2.5 py-1.5 font-body text-body-sm focus:outline-none"
-                          />
-                          <button
-                            type="button"
-                            disabled={catBusy || !editingCatName.trim()}
-                            onClick={() => handleSaveEditCategory(cat)}
-                            aria-label="Simpan kategori"
-                            className="w-8 h-8 rounded-lg bg-ink text-on-ink flex items-center justify-center cursor-pointer disabled:opacity-50"
-                          >
-                            <Check className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingCatId(null);
-                              setEditingCatName("");
-                            }}
-                            aria-label="Batal edit"
-                            className="w-8 h-8 rounded-lg bg-light-surface border border-light-outline-variant flex items-center justify-center text-light-on-surface cursor-pointer"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="min-w-0">
-                            <p className="font-label text-label-md text-light-on-surface truncate">
-                              {cat.name}
-                            </p>
-                            <p className="font-body text-[11px] text-light-on-surface-variant">
-                              {count} menu di cabang ini
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              disabled={catBusy}
-                              onClick={() => {
-                                setEditingCatId(cat.id);
-                                setEditingCatName(cat.name);
-                              }}
-                              aria-label={`Ubah ${cat.name}`}
-                              className="w-8 h-8 rounded-lg bg-light-surface border border-light-outline-variant flex items-center justify-center text-light-on-surface cursor-pointer"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={catBusy}
-                              onClick={() => handleDeleteCategory(cat)}
-                              aria-label={`Hapus ${cat.name}`}
-                              className="w-8 h-8 rounded-lg bg-light-error-container/70 text-light-on-error-container flex items-center justify-center cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
-      ) : null}
 
       <BottomNav role="merchant" />
     </MobileShell>

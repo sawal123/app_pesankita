@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "621038611883",
+    "project_id": "project-9f3acdaf-771c-4be2-82e",
+    "storage_bucket": "project-9f3acdaf-771c-4be2-82e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:621038611883:android:4638530a2dab4a1c99b6ee",
+        "android_client_info": {
+          "package_name": "id.kitapesan.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDtbw7ncAxlX4xuILyp3hN-Ia-ZaKKIcaE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

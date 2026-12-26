@@ -14,7 +14,6 @@ import {
   ShieldCheck,
   ShoppingBag,
   Loader2,
-  AlertTriangle,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { MapPicker } from "@/components/maps/MapPicker";
@@ -23,7 +22,6 @@ import { useCart } from "@/lib/store/cart-context";
 import {
   createCustomerOrder,
   getActivePromos,
-  getAvailableDriverCount,
   getPublicPlatformSettings,
   getSavedAddresses,
   type PublicPromoWithBranch,
@@ -55,7 +53,6 @@ export default function CheckoutPage() {
   });
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [promos, setPromos] = useState<PublicPromoWithBranch[]>([]);
-  const [availableDrivers, setAvailableDrivers] = useState<number>(-1);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cod");
   const [deliveryNote, setDeliveryNote] = useState("");
   const [loading, setLoading] = useState(true);
@@ -87,17 +84,15 @@ export default function CheckoutPage() {
     let active = true;
     async function load() {
       try {
-        const [sData, addrData, promoData, driverCount] = await Promise.all([
+        const [sData, addrData, promoData] = await Promise.all([
           getPublicPlatformSettings(),
           user ? getSavedAddresses(user.id) : Promise.resolve([]),
           branch ? getActivePromos(branch.branchId) : Promise.resolve([]),
-          getAvailableDriverCount(),
         ]);
         if (!active) return;
         setSettings(sData);
         setAddresses(addrData);
         setPromos(promoData);
-        setAvailableDrivers(driverCount);
         const def = addrData.find((a) => a.is_default) ?? addrData[0];
         if (def) setSelectedAddressId(def.id);
       } catch (err) {
@@ -125,12 +120,6 @@ export default function CheckoutPage() {
     const d = haversineKm(branch.lat, branch.lng, dropoffLat, dropoffLng);
     return d < 0.2 ? 0.5 : d;
   }, [branch, dropoffLat, dropoffLng]);
-
-  const maxRadiusKm = Number(settings?.max_driver_radius_km ?? 0);
-  const isOutOfRadius = maxRadiusKm > 0 && distanceKm > maxRadiusKm;
-  const requireOnlineDriver = settings?.require_online_driver ?? true;
-  const noDriverAvailable = !loading && availableDrivers === 0;
-  const blockedByNoDriver = noDriverAvailable && requireOnlineDriver;
 
   const deliveryFee = useMemo(() => {
     const baseDist = Number(settings?.base_distance_km ?? 2);
@@ -194,20 +183,6 @@ export default function CheckoutPage() {
       return;
     }
 
-    if (blockedByNoDriver) {
-      setErrorMsg(
-        "Maaf, saat ini belum ada kurir yang aktif melayani pengantaran. Silakan coba beberapa saat lagi."
-      );
-      return;
-    }
-
-    if (isOutOfRadius) {
-      setErrorMsg(
-        `Jarak pengantaran (${distanceKm} km) melebihi batas area layanan maksimal (${maxRadiusKm} km). Pilih alamat yang lebih dekat atau hubungi admin.`
-      );
-      return;
-    }
-
     submittingRef.current = true;
     setSubmitting(true);
     setErrorMsg(null);
@@ -235,17 +210,10 @@ export default function CheckoutPage() {
 
       clearCart();
       router.push(`/orders/detail?id=${order.id}&baru=1`);
-    } catch (err: unknown) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : typeof err === "object" &&
-              err !== null &&
-              "message" in err &&
-              typeof (err as { message?: unknown }).message === "string"
-            ? (err as { message: string }).message
-            : "Gagal membuat pesanan.";
-      setErrorMsg(msg);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal membuat pesanan."
+      );
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -297,25 +265,6 @@ export default function CheckoutPage() {
       </header>
 
       <main className="px-page-margin py-gutter-lg flex flex-col gap-gutter-xl">
-        {blockedByNoDriver ? (
-          <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-md font-body text-body-sm flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>
-              <strong>Belum ada kurir aktif saat ini.</strong> Pemesanan
-              ditutup sementara sampai ada kurir yang online. Silakan coba
-              beberapa saat lagi.
-            </span>
-          </div>
-        ) : noDriverAvailable ? (
-          <div className="rounded-xl bg-brand-gold/20 border border-brand-gold/50 text-light-on-surface px-gutter-md py-gutter-sm font-body text-body-sm flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-light-primary" />
-            <span>
-              Saat ini belum ada kurir yang online. Pesanan tetap dapat dibuat,
-              namun pengantaran mungkin membutuhkan waktu lebih lama.
-            </span>
-          </div>
-        ) : null}
-
         {errorMsg ? (
           <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
             {errorMsg}
@@ -598,9 +547,9 @@ export default function CheckoutPage() {
         </div>
         <button
           type="button"
-          disabled={submitting || blockedByNoDriver}
+          disabled={submitting}
           onClick={handleCheckout}
-          className="inline-flex items-center gap-gutter-sm rounded-full bg-brand-gold text-on-brand-gold px-gutter-xl py-gutter-md font-label text-label-lg cursor-pointer active:scale-95 transition-transform disabled:opacity-50 disabled:cursor-not-allowed"
+          className="inline-flex items-center gap-gutter-sm rounded-full bg-brand-gold text-on-brand-gold px-gutter-xl py-gutter-md font-label text-label-lg cursor-pointer active:scale-95 transition-transform disabled:opacity-60"
         >
           {submitting ? (
             <Loader2 className="w-4 h-4 animate-spin" />

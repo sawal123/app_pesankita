@@ -153,6 +153,25 @@ export async function reviewDriverTopup(
   return Number(data ?? 0);
 }
 
+export async function createAdminManualTopup(input: {
+  driverId: string;
+  amount: number;
+  sourceType: string;
+  note?: string;
+}): Promise<number> {
+  const { data, error } = await supabase.rpc("admin_create_manual_topup", {
+    p_driver_id: input.driverId,
+    p_amount: input.amount,
+    p_source_type: input.sourceType.trim(),
+    p_note: input.note?.trim() || null,
+  });
+
+  if (error) {
+    throw new Error(error.message || "Gagal menambahkan saldo driver.");
+  }
+  return Number(data ?? 0);
+}
+
 // ============================================================================
 // HERO SLIDER BERANDA
 // ============================================================================

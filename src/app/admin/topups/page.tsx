@@ -12,15 +12,31 @@ import {
   Eye,
   X,
   MessageCircle,
+  Plus,
 } from "lucide-react";
 import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
 import {
+  createAdminManualTopup,
   getAdminAllTopupRequests,
+  getAdminDrivers,
   reviewDriverTopup,
   type AdminTopupRow,
+  type DriverWithProfile,
 } from "@/lib/supabase/queries/admin";
 import { createWhatsAppLink, formatIDR } from "@/lib/utils/format";
 import type { TopupRequestStatus } from "@/types/database";
+
+const TOPUP_SOURCES = [
+  "Transfer Manual BCA",
+  "Transfer Bank Lain (Mandiri / BRI / BNI)",
+  "Tunai / Setor Langsung",
+  "Voucher / Promo Driver",
+  "Bonus Insentif",
+  "Koreksi / Penyesuaian Saldo",
+  "Lainnya",
+];
+
+const QUICK_AMOUNTS = [25000, 50000, 100000, 200000];
 
 function formatDateTime(iso: string | null): string {
   if (!iso) return "—";
@@ -58,9 +74,11 @@ function getStatusBadge(status: TopupRequestStatus) {
 export default function AdminTopupsPage() {
   const adminReady = useAdminReady();
   const [rows, setRows] = useState<AdminTopupRow[]>([]);
+  const [drivers, setDrivers] = useState<DriverWithProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<"all" | TopupRequestStatus>(
     "all"
   );
@@ -68,12 +86,26 @@ export default function AdminTopupsPage() {
   const [detailTarget, setDetailTarget] = useState<AdminTopupRow | null>(null);
   const [reviewNote, setReviewNote] = useState("");
 
+  // Modal Tambah Saldo Manual
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [selectedDriverId, setSelectedDriverId] = useState("");
+  const [sourceType, setSourceType] = useState(TOPUP_SOURCES[0]);
+  const [customSource, setCustomSource] = useState("");
+  const [amountInput, setAmountInput] = useState("50000");
+  const [manualNote, setManualNote] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+
   const loadTopups = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const data = await getAdminAllTopupRequests();
+      const [data, driverList] = await Promise.all([
+        getAdminAllTopupRequests(),
+        getAdminDrivers().catch(() => [] as DriverWithProfile[]),
+      ]);
       setRows(data);
+      setDrivers(driverList);
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -84,6 +116,62 @@ export default function AdminTopupsPage() {
       setLoading(false);
     }
   }, []);
+
+  const openCreateModal = () => {
+    setSelectedDriverId(drivers[0]?.id ?? "");
+    setSourceType(TOPUP_SOURCES[0]);
+    setCustomSource("");
+    setAmountInput("50000");
+    setManualNote("");
+    setCreateError(null);
+    setShowCreateModal(true);
+  };
+
+  const handleCreateManualTopup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreateError(null);
+
+    const parsedAmount = Number(amountInput);
+    const resolvedSource =
+      sourceType === "Lainnya" ? customSource.trim() : sourceType;
+
+    if (!selectedDriverId) {
+      setCreateError("Pilih driver terlebih dahulu.");
+      return;
+    }
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setCreateError("Nominal saldo harus lebih besar dari 0.");
+      return;
+    }
+    if (!resolvedSource) {
+      setCreateError("Isi nama tipe / sumber saldo.");
+      return;
+    }
+
+    setCreating(true);
+    try {
+      const newBalance = await createAdminManualTopup({
+        driverId: selectedDriverId,
+        amount: parsedAmount,
+        sourceType: resolvedSource,
+        note: manualNote.trim() || undefined,
+      });
+      const pickedDriver = drivers.find((d) => d.id === selectedDriverId);
+      setShowCreateModal(false);
+      setSuccessMsg(
+        `Saldo ${pickedDriver?.profiles?.full_name || "Driver"} berhasil ditambah ${formatIDR(
+          parsedAmount
+        )} (${resolvedSource}). Saldo terbaru: ${formatIDR(newBalance)}.`
+      );
+      await loadTopups();
+    } catch (err) {
+      setCreateError(
+        err instanceof Error ? err.message : "Gagal menambahkan saldo driver."
+      );
+    } finally {
+      setCreating(false);
+    }
+  };
 
   useEffect(() => {
     if (!adminReady) return;
@@ -154,19 +242,45 @@ export default function AdminTopupsPage() {
       title="Transaksi Top-Up Driver"
       subtitle="Riwayat & verifikasi pengisian saldo deposit mitra driver (Midtrans & manual)"
       actions={
-        <button
-          type="button"
-          onClick={loadTopups}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 px-3.5 py-2 text-xs font-semibold hover:bg-slate-50 cursor-pointer disabled:opacity-60"
-        >
-          <RefreshCw
-            className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
-          />
-          Segarkan
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={loadTopups}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 px-3.5 py-2 text-xs font-semibold hover:bg-slate-50 cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
+            />
+            Segarkan
+          </button>
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-orange-500 text-white px-4 py-2 text-xs font-semibold hover:bg-orange-600 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Tambah Saldo Driver
+          </button>
+        </div>
       }
     >
+      {successMsg ? (
+        <div className="rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-3 text-sm flex items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            {successMsg}
+          </span>
+          <button
+            type="button"
+            onClick={() => setSuccessMsg(null)}
+            className="text-emerald-700 hover:bg-emerald-100 p-1 rounded-lg cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      ) : null}
+
       {errorMsg ? (
         <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 text-sm">
           {errorMsg}
@@ -552,6 +666,152 @@ export default function AdminTopupsPage() {
               </div>
             )}
           </div>
+        </div>
+      ) : null}
+
+      {/* Modal Tambah Saldo Driver Manual */}
+      {showCreateModal ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleCreateManualTopup}
+            className="bg-white rounded-2xl max-w-md w-full p-6 flex flex-col gap-4 max-h-[90vh] overflow-y-auto shadow-xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Tambah Saldo Driver (Manual)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Saldo langsung masuk ke dompet driver &amp; tercatat di
+                  riwayat transaksi.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCreateModal(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {createError ? (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2.5 text-xs">
+                {createError}
+              </div>
+            ) : null}
+
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-semibold text-slate-700">
+                Pilih Mitra Driver
+              </span>
+              {drivers.length === 0 ? (
+                <p className="text-xs text-slate-500 py-1">
+                  Belum ada driver terdaftar.
+                </p>
+              ) : (
+                <select
+                  required
+                  value={selectedDriverId}
+                  onChange={(e) => setSelectedDriverId(e.target.value)}
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
+                >
+                  {drivers.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.profiles?.full_name || "Driver"} · {d.plate_number} (
+                      Saldo: {formatIDR(Number(d.wallet_balance ?? 0))})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-semibold text-slate-700">
+                Tipe / Sumber Saldo
+              </span>
+              <select
+                value={sourceType}
+                onChange={(e) => setSourceType(e.target.value)}
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white"
+              >
+                {TOPUP_SOURCES.map((src) => (
+                  <option key={src} value={src}>
+                    {src}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {sourceType === "Lainnya" ? (
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-semibold text-slate-700">
+                  Nama Tipe / Sumber Lainnya
+                </span>
+                <input
+                  type="text"
+                  required
+                  value={customSource}
+                  onChange={(e) => setCustomSource(e.target.value)}
+                  placeholder="Contoh: Transfer SeaBank / Dana / Refund"
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </label>
+            ) : null}
+
+            <div className="flex flex-col gap-2">
+              <span className="text-xs font-semibold text-slate-700">
+                Nominal Saldo (Rp)
+              </span>
+              <div className="grid grid-cols-4 gap-1.5">
+                {QUICK_AMOUNTS.map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => setAmountInput(String(amt))}
+                    className={`rounded-lg py-1.5 text-xs font-semibold border cursor-pointer ${
+                      Number(amountInput) === amt
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    {amt / 1000}rb
+                  </button>
+                ))}
+              </div>
+              <input
+                type="number"
+                required
+                min={1000}
+                step={1000}
+                value={amountInput}
+                onChange={(e) => setAmountInput(e.target.value)}
+                placeholder="50000"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums"
+              />
+            </div>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-semibold text-slate-700">
+                Keterangan / Catatan Manual (Opsional)
+              </span>
+              <textarea
+                rows={2}
+                value={manualNote}
+                onChange={(e) => setManualNote(e.target.value)}
+                placeholder="Contoh: Transfer BCA a/n Budi Santoso tgl 26 Des, atau Voucher Bonus Mingguan"
+                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
+            </label>
+
+            <button
+              type="submit"
+              disabled={creating || drivers.length === 0}
+              className="rounded-xl bg-orange-500 text-white py-2.5 text-sm font-semibold hover:bg-orange-600 disabled:opacity-60 cursor-pointer"
+            >
+              {creating ? "Memproses..." : "Tambah Saldo Sekarang"}
+            </button>
+          </form>
         </div>
       ) : null}
     </AdminLayout>

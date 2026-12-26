@@ -493,16 +493,19 @@ export default function AdminDriversPage() {
                     </p>
                   </div>
                   <span
-                    className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                       d.status === "active"
-                        ? "bg-emerald-50 text-emerald-700"
+                        ? "bg-emerald-100 text-emerald-800"
                         : d.status === "pending"
-                        ? "bg-amber-50 text-amber-700"
-                        : "bg-rose-50 text-rose-700"
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-rose-100 text-rose-800"
                     }`}
                   >
+                    {d.status === "active" ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : null}
                     {d.status === "active"
-                      ? "Aktif"
+                      ? "Terverifikasi · Aktif"
                       : d.status === "pending"
                       ? "Menunggu"
                       : d.status === "rejected"
@@ -519,10 +522,14 @@ export default function AdminDriversPage() {
                   <button
                     type="button"
                     onClick={() => openInspector(d)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                      d.status === "pending"
+                        ? "bg-slate-900 text-white"
+                        : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
                   >
                     <Eye className="w-3.5 h-3.5" />
-                    Periksa
+                    {d.status === "pending" ? "Periksa" : "Detail"}
                   </button>
                 </div>
               </article>
@@ -558,32 +565,53 @@ export default function AdminDriversPage() {
                     {d.plate_number}
                   </td>
                   <td className="py-4 px-3">
-                    <span
-                      className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                        d.status === "active"
-                          ? "bg-emerald-50 text-emerald-700"
+                    <div className="flex flex-col items-start gap-0.5">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                          d.status === "active"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : d.status === "pending"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-rose-100 text-rose-800"
+                        }`}
+                      >
+                        {d.status === "active" ? (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        ) : null}
+                        {d.status === "active"
+                          ? "Terverifikasi · Aktif"
                           : d.status === "pending"
-                          ? "bg-amber-50 text-amber-700"
-                          : "bg-rose-50 text-rose-700"
-                      }`}
-                    >
-                      {d.status === "active"
-                        ? "Aktif"
-                        : d.status === "pending"
-                        ? "Menunggu Verifikasi"
-                        : d.status === "rejected"
-                        ? "Ditolak"
-                        : "Suspended"}
-                    </span>
+                          ? "Menunggu Verifikasi"
+                          : d.status === "rejected"
+                          ? "Ditolak"
+                          : "Suspended"}
+                      </span>
+                      {d.status === "active" && d.verified_at ? (
+                        <span className="text-[11px] text-slate-400 pl-1">
+                          Verifikasi:{" "}
+                          {new Date(d.verified_at).toLocaleDateString("id-ID", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                          })}
+                        </span>
+                      ) : null}
+                    </div>
                   </td>
                   <td className="py-4 pl-3 pr-6 text-right">
                     <button
                       type="button"
                       onClick={() => openInspector(d)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 text-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-800 cursor-pointer"
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                        d.status === "pending"
+                          ? "bg-slate-900 text-white hover:bg-slate-800"
+                          : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                      }`}
                     >
                       <Eye className="w-3.5 h-3.5" />
-                      Periksa Dokumen
+                      {d.status === "pending"
+                        ? "Periksa Dokumen"
+                        : "Lihat Detail"}
                     </button>
                   </td>
                 </tr>
@@ -601,8 +629,10 @@ export default function AdminDriversPage() {
             <div className="flex items-center justify-between border-b border-slate-200 pb-4">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
-                  Verifikasi Dokumen:{" "}
-                  {inspecting.profiles?.full_name || "Driver"}
+                  {inspecting.status === "active"
+                    ? "Detail Mitra Driver"
+                    : "Verifikasi Dokumen"}
+                  : {inspecting.profiles?.full_name || "Driver"}
                 </h2>
                 <p className="text-xs text-slate-500">
                   {inspecting.vehicle_brand} • {inspecting.plate_number} •{" "}
@@ -621,6 +651,73 @@ export default function AdminDriversPage() {
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {/* Banner Status Verifikasi */}
+            {inspecting.status === "active" ? (
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-emerald-900">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                  <div>
+                    <p className="text-sm font-bold leading-tight">
+                      Sudah Terverifikasi &amp; Aktif
+                    </p>
+                    <p className="text-xs text-emerald-700 mt-0.5">
+                      {inspecting.verified_at
+                        ? `Diverifikasi pada ${new Date(
+                            inspecting.verified_at
+                          ).toLocaleString("id-ID", {
+                            day: "numeric",
+                            month: "long",
+                            year: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}`
+                        : "Akun driver telah disetujui admin."}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`rounded-full px-2.5 py-1 text-xs font-semibold shrink-0 ${
+                    inspecting.is_online
+                      ? "bg-emerald-600 text-white"
+                      : "bg-white border border-emerald-200 text-emerald-700"
+                  }`}
+                >
+                  {inspecting.is_online ? "Online" : "Offline"}
+                </span>
+              </div>
+            ) : inspecting.status === "suspended" ? (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 flex items-center gap-2.5 text-amber-900">
+                <Ban className="w-5 h-5 text-amber-600 shrink-0" />
+                <div>
+                  <p className="text-sm font-bold leading-tight">
+                    Akun Driver Ditangguhkan (Suspended)
+                  </p>
+                  <p className="text-xs text-amber-700 mt-0.5">
+                    Driver tidak dapat menerima order sampai diaktifkan kembali.
+                  </p>
+                </div>
+              </div>
+            ) : inspecting.status === "rejected" ? (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 flex items-center gap-2.5 text-rose-900">
+                <XCircle className="w-5 h-5 text-rose-600 shrink-0" />
+                <div>
+                  <p className="text-sm font-bold leading-tight">
+                    Pendaftaran Ditolak
+                  </p>
+                  {inspecting.rejection_reason ? (
+                    <p className="text-xs text-rose-700 mt-0.5">
+                      Alasan: {inspecting.rejection_reason}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-900">
+                <strong>Menunggu Verifikasi Admin:</strong> Periksa 4 foto
+                dokumen di bawah sebelum menyetujui atau menolak pendaftaran.
+              </div>
+            )}
 
             {modalError ? (
               <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2.5 text-xs">
@@ -667,49 +764,91 @@ export default function AdminDriversPage() {
               })}
             </div>
 
-            <label className="flex flex-col gap-1.5">
-              <span className="text-xs font-semibold text-slate-700">
-                Alasan Penolakan (wajib diisi jika menolak)
-              </span>
-              <input
-                type="text"
-                value={rejectReason}
-                onChange={(e) => setRejectReason(e.target.value)}
-                placeholder="Contoh: Foto STNK buram / masa berlaku habis"
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
-              />
-            </label>
+            {inspecting.status === "pending" ||
+            inspecting.status === "rejected" ? (
+              <label className="flex flex-col gap-1.5">
+                <span className="text-xs font-semibold text-slate-700">
+                  Alasan Penolakan (wajib diisi jika menolak)
+                </span>
+                <input
+                  type="text"
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder="Contoh: Foto STNK buram / masa berlaku habis"
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
+                />
+              </label>
+            ) : null}
 
             <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-slate-200">
               {inspecting.status === "active" ? (
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => handleVerify("suspended")}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-700 px-4 py-2 text-sm font-semibold hover:bg-amber-100 cursor-pointer"
-                >
-                  <Ban className="w-4 h-4" />
-                  Suspend Driver
-                </button>
-              ) : null}
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => handleVerify("rejected")}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 px-4 py-2 text-sm font-semibold hover:bg-rose-100 cursor-pointer"
-              >
-                <XCircle className="w-4 h-4" />
-                Tolak Pendaftaran
-              </button>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => handleVerify("active")}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 text-white px-4 py-2 text-sm font-semibold hover:bg-emerald-700 cursor-pointer"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                Setujui &amp; Aktifkan
-              </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => handleVerify("suspended")}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-700 px-4 py-2 text-sm font-semibold hover:bg-amber-100 cursor-pointer"
+                  >
+                    <Ban className="w-4 h-4" />
+                    Suspend Driver
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInspecting(null);
+                      setDocUrls({});
+                      setModalError(null);
+                    }}
+                    className="rounded-xl bg-slate-900 text-white px-5 py-2 text-sm font-semibold hover:bg-slate-800 cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                </>
+              ) : inspecting.status === "suspended" ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInspecting(null);
+                      setDocUrls({});
+                      setModalError(null);
+                    }}
+                    className="rounded-xl border border-slate-200 text-slate-700 px-4 py-2 text-sm font-semibold hover:bg-slate-50 cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => handleVerify("active")}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 text-white px-4 py-2 text-sm font-semibold hover:bg-emerald-700 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    Aktifkan Kembali
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => handleVerify("rejected")}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 px-4 py-2 text-sm font-semibold hover:bg-rose-100 cursor-pointer"
+                  >
+                    <XCircle className="w-4 h-4" />
+                    Tolak Pendaftaran
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => handleVerify("active")}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 text-white px-4 py-2 text-sm font-semibold hover:bg-emerald-700 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    Setujui &amp; Aktifkan
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

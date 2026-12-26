@@ -9,6 +9,11 @@ import {
   X,
   ReceiptText,
   CheckCircle2,
+  Eye,
+  MapPin,
+  Store,
+  Bike,
+  User,
 } from "lucide-react";
 import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
 import {
@@ -38,6 +43,9 @@ export default function AdminOrdersPage() {
   const [selectedDriverId, setSelectedDriverId] = useState("");
   const [assignError, setAssignError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // Order detail modal
+  const [detailTarget, setDetailTarget] = useState<AdminOrderRow | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -250,6 +258,14 @@ export default function AdminOrdersPage() {
                       {formatIDR(Number(o.total_amount))}
                     </span>
                     <div className="inline-flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDetailTarget(o)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white text-slate-700 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Detail
+                      </button>
                       {o.payment_status !== "paid" &&
                       o.status !== "cancelled" ? (
                         <button
@@ -321,7 +337,13 @@ export default function AdminOrdersPage() {
                 return (
                 <tr key={o.id} className="hover:bg-slate-50/70">
                   <td className="py-4 pl-6 pr-3 font-mono text-xs font-medium text-slate-700">
-                    {o.order_code}
+                    <button
+                      type="button"
+                      onClick={() => setDetailTarget(o)}
+                      className="text-left font-mono font-semibold text-orange-600 hover:underline cursor-pointer"
+                    >
+                      {o.order_code}
+                    </button>
                   </td>
                   <td className="py-4 px-3 font-medium text-slate-900">
                     {o.customer?.full_name || "Pelanggan"}
@@ -365,6 +387,14 @@ export default function AdminOrdersPage() {
                   </td>
                   <td className="py-4 pl-3 pr-6 text-right">
                     <div className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDetailTarget(o)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white text-slate-700 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Detail
+                      </button>
                       {o.payment_status !== "paid" &&
                       o.status !== "cancelled" ? (
                         <button
@@ -474,6 +504,251 @@ export default function AdminOrdersPage() {
               {submitting ? "Menyimpan..." : "Simpan Penugasan"}
             </button>
           </form>
+        </div>
+      ) : null}
+
+      {/* Modal Detail Transaksi Pesanan */}
+      {detailTarget ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 flex flex-col gap-5 max-h-[90vh] overflow-y-auto shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-base font-bold text-slate-900">
+                    Detail Transaksi {detailTarget.order_code}
+                  </h2>
+                  <span className="rounded-full bg-slate-100 text-slate-700 px-2.5 py-0.5 text-xs font-semibold capitalize">
+                    {detailTarget.status}
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                      detailTarget.payment_status === "paid"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-amber-100 text-amber-800"
+                    }`}
+                  >
+                    {detailTarget.payment_method.toUpperCase()} ·{" "}
+                    {detailTarget.payment_status === "paid"
+                      ? "Lunas"
+                      : "Belum Lunas"}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-1">
+                  Dibuat pada{" "}
+                  {new Date(detailTarget.created_at).toLocaleString("id-ID", {
+                    day: "numeric",
+                    month: "long",
+                    year: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailTarget(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Info Pelanggan, Warung, Driver */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 flex flex-col gap-1">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 inline-flex items-center gap-1">
+                  <User className="w-3 h-3" /> Pelanggan
+                </span>
+                <p className="text-sm font-bold text-slate-900">
+                  {detailTarget.customer?.full_name || "Pelanggan"}
+                </p>
+                <p className="text-xs text-slate-500 font-mono">
+                  {detailTarget.customer?.phone || "—"}
+                </p>
+                {detailTarget.customer?.phone ? (
+                  <a
+                    href={createWhatsAppLink(
+                      detailTarget.customer.phone,
+                      `Halo ${detailTarget.customer.full_name}, terkait pesanan ${detailTarget.order_code}`
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" /> Chat WA
+                  </a>
+                ) : null}
+              </div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 flex flex-col gap-1">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 inline-flex items-center gap-1">
+                  <Store className="w-3 h-3" /> Warung
+                </span>
+                <p className="text-sm font-bold text-slate-900">
+                  {detailTarget.branch?.merchants?.name || "—"}
+                </p>
+                <p className="text-xs text-slate-600">
+                  {detailTarget.branch?.branch_name || "—"}
+                </p>
+                {detailTarget.branch?.phone_wa ? (
+                  <a
+                    href={createWhatsAppLink(
+                      detailTarget.branch.phone_wa,
+                      `Halo ${detailTarget.branch.merchants?.name}, terkait pesanan ${detailTarget.order_code}`
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" /> WA Warung
+                  </a>
+                ) : null}
+              </div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 flex flex-col gap-1">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 inline-flex items-center gap-1">
+                  <Bike className="w-3 h-3" /> Driver
+                </span>
+                <p className="text-sm font-bold text-slate-900">
+                  {detailTarget.driver?.profiles?.full_name || "Belum Ditugaskan"}
+                </p>
+                <p className="text-xs text-slate-500 font-mono">
+                  {detailTarget.driver?.plate_number || "—"}
+                </p>
+                {detailTarget.driver?.profiles?.phone ? (
+                  <a
+                    href={createWhatsAppLink(
+                      detailTarget.driver.profiles.phone,
+                      `Halo ${detailTarget.driver.profiles.full_name}, terkait pengantaran ${detailTarget.order_code}`
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" /> WA Driver
+                  </a>
+                ) : null}
+              </div>
+            </div>
+
+            {/* Rute & Alamat */}
+            <div className="rounded-xl border border-slate-200 p-4 flex flex-col gap-2.5 text-xs">
+              <div className="flex items-start gap-2">
+                <MapPin className="w-4 h-4 text-orange-500 shrink-0 mt-0.5" />
+                <div>
+                  <span className="text-slate-400 block">Titik Jemput (Warung)</span>
+                  <span className="text-slate-800 font-medium">
+                    {detailTarget.pickup_address}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-start gap-2">
+                <MapPin className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <div>
+                  <span className="text-slate-400 block">
+                    Alamat Pengantaran ({detailTarget.distance_km} km)
+                  </span>
+                  <span className="text-slate-800 font-medium">
+                    {detailTarget.dropoff_address}
+                  </span>
+                </div>
+              </div>
+              {detailTarget.customer_note ? (
+                <div className="rounded-lg bg-amber-50 border border-amber-200/70 px-3 py-2 text-amber-900">
+                  <strong>Catatan Pelanggan:</strong> {detailTarget.customer_note}
+                </div>
+              ) : null}
+              {detailTarget.cancel_reason ? (
+                <div className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-rose-800">
+                  <strong>Alasan Pembatalan:</strong> {detailTarget.cancel_reason}
+                </div>
+              ) : null}
+            </div>
+
+            {/* Daftar Item Pesanan */}
+            <div className="flex flex-col gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Item Pesanan ({detailTarget.order_items?.length ?? 0})
+              </h3>
+              <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+                {(detailTarget.order_items ?? []).length === 0 ? (
+                  <div className="p-4 text-xs text-slate-500 text-center">
+                    Detail item tidak tersedia.
+                  </div>
+                ) : (
+                  (detailTarget.order_items ?? []).map((item) => {
+                    const spice =
+                      typeof item.selected_options?.spice_level === "string"
+                        ? item.selected_options.spice_level
+                        : null;
+                    return (
+                      <div
+                        key={item.id}
+                        className="p-3 flex items-start justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-900 text-sm">
+                            {item.quantity}× {item.menu_name_snapshot}
+                          </p>
+                          <p className="text-slate-500 tabular-nums">
+                            @ {formatIDR(Number(item.unit_price_snapshot))}
+                            {spice ? ` · ${spice}` : ""}
+                          </p>
+                          {item.item_note ? (
+                            <p className="text-slate-600 italic mt-0.5">
+                              Catatan: {item.item_note}
+                            </p>
+                          ) : null}
+                        </div>
+                        <span className="font-semibold text-slate-900 tabular-nums shrink-0">
+                          {formatIDR(
+                            Number(item.unit_price_snapshot) * item.quantity
+                          )}
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Rincian Biaya */}
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 flex flex-col gap-1.5 text-xs">
+              <div className="flex justify-between text-slate-600">
+                <span>Subtotal Makanan</span>
+                <span className="tabular-nums">
+                  {formatIDR(Number(detailTarget.subtotal_amount))}
+                </span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Ongkos Kirim ({detailTarget.distance_km} km)</span>
+                <span className="tabular-nums">
+                  {formatIDR(Number(detailTarget.delivery_fee))}
+                </span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Biaya Layanan</span>
+                <span className="tabular-nums">
+                  {formatIDR(Number(detailTarget.app_fee))}
+                </span>
+              </div>
+              {Number(detailTarget.discount_amount) > 0 ? (
+                <div className="flex justify-between text-emerald-700 font-medium">
+                  <span>Diskon Promo</span>
+                  <span className="tabular-nums">
+                    -{formatIDR(Number(detailTarget.discount_amount))}
+                  </span>
+                </div>
+              ) : null}
+              <div className="h-px bg-slate-200 my-1" />
+              <div className="flex justify-between text-sm font-bold text-slate-900">
+                <span>Total Pembayaran</span>
+                <span className="tabular-nums">
+                  {formatIDR(Number(detailTarget.total_amount))}
+                </span>
+              </div>
+            </div>
+          </div>
         </div>
       ) : null}
     </AdminLayout>

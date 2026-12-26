@@ -8,6 +8,7 @@ import type {
   Merchant,
   MerchantBranch,
   Order,
+  OrderItem,
   PaymentFeeType,
   PaymentMethodMaster,
   PaymentProvider,
@@ -30,6 +31,8 @@ export interface AdminOrderRow extends Order {
   customer: { full_name: string; phone: string | null } | null;
   branch: {
     branch_name: string;
+    address_text?: string | null;
+    phone_wa?: string | null;
     merchants: { name: string } | null;
   } | null;
   driver: {
@@ -37,6 +40,7 @@ export interface AdminOrderRow extends Order {
     plate_number: string;
     profiles: { full_name: string; phone: string | null } | null;
   } | null;
+  order_items?: OrderItem[];
 }
 
 // ============================================================================
@@ -100,6 +104,38 @@ export async function getPendingTopupRequests(): Promise<
 
   if (error) throw error;
   return (data ?? []) as TopupRequestWithDriver[];
+}
+
+export interface AdminTopupRow extends DriverTopupRequest {
+  drivers: {
+    id: string;
+    plate_number: string;
+    profiles: { full_name: string; phone: string | null } | null;
+  } | null;
+  payment_method?: {
+    id: string;
+    code: string;
+    name: string;
+    provider: PaymentProvider;
+    fee_type: PaymentFeeType;
+    fee_value: number;
+  } | null;
+}
+
+export async function getAdminAllTopupRequests(): Promise<AdminTopupRow[]> {
+  const { data, error } = await supabase
+    .from("driver_topup_requests")
+    .select(
+      `
+      *,
+      drivers(id, plate_number, profiles(full_name, phone)),
+      payment_method:payment_methods(id, code, name, provider, fee_type, fee_value)
+    `
+    )
+    .order("created_at", { ascending: false });
+
+  if (error) throw error;
+  return (data ?? []) as AdminTopupRow[];
 }
 
 export async function reviewDriverTopup(
@@ -473,8 +509,9 @@ export async function getAdminOrders(): Promise<AdminOrderRow[]> {
       `
       *,
       customer:profiles!orders_customer_id_fkey(full_name, phone),
-      branch:merchant_branches(branch_name, merchants(name)),
-      driver:drivers(id, plate_number, profiles(full_name, phone))
+      branch:merchant_branches(branch_name, address_text, phone_wa, merchants(name)),
+      driver:drivers(id, plate_number, profiles(full_name, phone)),
+      order_items(*)
     `
     )
     .order("created_at", { ascending: false });

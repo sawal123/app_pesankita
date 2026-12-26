@@ -1,0 +1,559 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Wallet,
+  Search,
+  RefreshCw,
+  Loader2,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  Eye,
+  X,
+  MessageCircle,
+} from "lucide-react";
+import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
+import {
+  getAdminAllTopupRequests,
+  reviewDriverTopup,
+  type AdminTopupRow,
+} from "@/lib/supabase/queries/admin";
+import { createWhatsAppLink, formatIDR } from "@/lib/utils/format";
+import type { TopupRequestStatus } from "@/types/database";
+
+function formatDateTime(iso: string | null): string {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function getStatusBadge(status: TopupRequestStatus) {
+  if (status === "approved") {
+    return {
+      label: "Disetujui",
+      cls: "bg-emerald-100 text-emerald-800",
+      icon: CheckCircle2,
+    };
+  }
+  if (status === "rejected") {
+    return {
+      label: "Ditolak",
+      cls: "bg-rose-100 text-rose-800",
+      icon: XCircle,
+    };
+  }
+  return {
+    label: "Menunggu",
+    cls: "bg-amber-100 text-amber-800",
+    icon: Clock,
+  };
+}
+
+export default function AdminTopupsPage() {
+  const adminReady = useAdminReady();
+  const [rows, setRows] = useState<AdminTopupRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<"all" | TopupRequestStatus>(
+    "all"
+  );
+  const [query, setQuery] = useState("");
+  const [detailTarget, setDetailTarget] = useState<AdminTopupRow | null>(null);
+  const [reviewNote, setReviewNote] = useState("");
+
+  const loadTopups = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const data = await getAdminAllTopupRequests();
+      setRows(data);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Gagal memuat transaksi top-up driver."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!adminReady) return;
+    loadTopups();
+  }, [adminReady, loadTopups]);
+
+  const stats = useMemo(() => {
+    const pending = rows.filter((r) => r.status === "pending");
+    const approved = rows.filter((r) => r.status === "approved");
+    const rejected = rows.filter((r) => r.status === "rejected");
+    return {
+      pendingCount: pending.length,
+      pendingAmount: pending.reduce((s, r) => s + Number(r.amount ?? 0), 0),
+      approvedCount: approved.length,
+      approvedAmount: approved.reduce((s, r) => s + Number(r.amount ?? 0), 0),
+      totalFee: approved.reduce((s, r) => s + Number(r.fee_amount ?? 0), 0),
+      rejectedCount: rejected.length,
+    };
+  }, [rows]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (statusFilter !== "all" && r.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        (r.drivers?.profiles?.full_name || "").toLowerCase().includes(q) ||
+        (r.drivers?.plate_number || "").toLowerCase().includes(q) ||
+        (r.payment_method?.name || "").toLowerCase().includes(q) ||
+        (r.note || "").toLowerCase().includes(q) ||
+        (r.provider_order_id || "").toLowerCase().includes(q) ||
+        r.id.toLowerCase().includes(q)
+      );
+    });
+  }, [rows, statusFilter, query]);
+
+  const handleReview = async (
+    row: AdminTopupRow,
+    approve: boolean,
+    note?: string
+  ) => {
+    const driverName = row.drivers?.profiles?.full_name || "Driver";
+    const ok = window.confirm(
+      approve
+        ? `Setujui top-up ${formatIDR(Number(row.amount))} untuk ${driverName}? Saldo deposit driver akan langsung bertambah.`
+        : `Tolak top-up ${formatIDR(Number(row.amount))} untuk ${driverName}?`
+    );
+    if (!ok) return;
+
+    setBusyId(row.id);
+    setErrorMsg(null);
+    try {
+      await reviewDriverTopup(row.id, approve, note);
+      setDetailTarget(null);
+      setReviewNote("");
+      await loadTopups();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal memproses transaksi top-up."
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <AdminLayout
+      title="Transaksi Top-Up Driver"
+      subtitle="Riwayat & verifikasi pengisian saldo deposit mitra driver (Midtrans & manual)"
+      actions={
+        <button
+          type="button"
+          onClick={loadTopups}
+          disabled={loading}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white text-slate-700 px-3.5 py-2 text-xs font-semibold hover:bg-slate-50 cursor-pointer disabled:opacity-60"
+        >
+          <RefreshCw
+            className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
+          />
+          Segarkan
+        </button>
+      }
+    >
+      {errorMsg ? (
+        <div className="rounded-xl bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 text-sm">
+          {errorMsg}
+        </div>
+      ) : null}
+
+      {/* Ringkasan KPI */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="rounded-2xl bg-white border border-slate-200 p-4 flex flex-col gap-1">
+          <span className="text-xs text-slate-500">Menunggu Verifikasi</span>
+          <span className="text-2xl font-bold text-amber-600 tabular-nums">
+            {stats.pendingCount}
+          </span>
+          <span className="text-[11px] text-slate-500 tabular-nums">
+            {formatIDR(stats.pendingAmount)}
+          </span>
+        </div>
+        <div className="rounded-2xl bg-white border border-slate-200 p-4 flex flex-col gap-1">
+          <span className="text-xs text-slate-500">Top-Up Disetujui</span>
+          <span className="text-2xl font-bold text-emerald-700 tabular-nums">
+            {formatIDR(stats.approvedAmount)}
+          </span>
+          <span className="text-[11px] text-slate-500">
+            {stats.approvedCount} transaksi sukses
+          </span>
+        </div>
+        <div className="rounded-2xl bg-white border border-slate-200 p-4 flex flex-col gap-1">
+          <span className="text-xs text-slate-500">Total Fee Midtrans/Admin</span>
+          <span className="text-2xl font-bold text-sky-700 tabular-nums">
+            {formatIDR(stats.totalFee)}
+          </span>
+          <span className="text-[11px] text-slate-500">
+            Dari transaksi disetujui
+          </span>
+        </div>
+        <div className="rounded-2xl bg-white border border-slate-200 p-4 flex flex-col gap-1">
+          <span className="text-xs text-slate-500">Ditolak</span>
+          <span className="text-2xl font-bold text-rose-700 tabular-nums">
+            {stats.rejectedCount}
+          </span>
+          <span className="text-[11px] text-slate-500">Transaksi ditolak</span>
+        </div>
+      </section>
+
+      {/* Filter & Tabel */}
+      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+        <div className="p-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { key: "all", label: "Semua" },
+                { key: "pending", label: "Menunggu" },
+                { key: "approved", label: "Disetujui" },
+                { key: "rejected", label: "Ditolak" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setStatusFilter(tab.key)}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  statusFilter === tab.key
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full md:w-72">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Cari driver, plat, metode, catatan..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/30"
+            />
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="p-12 flex items-center justify-center gap-2 text-sm text-slate-500">
+            <Loader2 className="w-5 h-5 animate-spin text-orange-500" />
+            <span>Memuat transaksi top-up...</span>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="p-12 text-center flex flex-col items-center gap-2 text-slate-500">
+            <Wallet className="w-9 h-9 text-slate-300" />
+            <p className="text-sm font-semibold text-slate-700">
+              Belum ada transaksi top-up
+            </p>
+            <p className="text-xs text-slate-500">
+              Transaksi pengisian saldo deposit oleh driver akan muncul di sini.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <th className="py-3 px-4">Waktu &amp; ID</th>
+                  <th className="py-3 px-4">Driver</th>
+                  <th className="py-3 px-4">Metode &amp; Catatan</th>
+                  <th className="py-3 px-4">Saldo Masuk</th>
+                  <th className="py-3 px-4">Fee &amp; Total Bayar</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {filtered.map((r) => {
+                  const badge = getStatusBadge(r.status);
+                  const BadgeIcon = badge.icon;
+                  const fee = Number(r.fee_amount ?? 0);
+                  const amount = Number(r.amount ?? 0);
+                  const totalPayable = Number(r.total_payable ?? amount + fee);
+                  const isBusy = busyId === r.id;
+
+                  return (
+                    <tr
+                      key={r.id}
+                      className="hover:bg-slate-50/80 transition-colors"
+                    >
+                      <td className="py-3.5 px-4 whitespace-nowrap text-xs">
+                        <div className="font-medium text-slate-900">
+                          {formatDateTime(r.created_at)}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-400">
+                          #{r.id.slice(0, 8).toUpperCase()}
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <div className="font-semibold text-slate-900 text-sm">
+                          {r.drivers?.profiles?.full_name || "Driver"}
+                        </div>
+                        <div className="text-xs text-slate-500 font-mono">
+                          {r.drivers?.plate_number || "—"}
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4">
+                        <div className="flex flex-col gap-0.5 max-w-[220px]">
+                          {r.payment_method ? (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                              <span>{r.payment_method.name}</span>
+                              <span className="rounded-full bg-sky-100 text-sky-800 px-1.5 py-0.5 text-[10px] uppercase">
+                                {r.payment_method.provider}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="text-xs font-medium text-slate-600">
+                              Manual / Transfer
+                            </span>
+                          )}
+                          {r.note ? (
+                            <span className="text-xs text-slate-500 truncate">
+                              {r.note}
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4 whitespace-nowrap font-bold text-slate-900 tabular-nums">
+                        {formatIDR(amount)}
+                      </td>
+
+                      <td className="py-3.5 px-4 whitespace-nowrap text-xs tabular-nums">
+                        <div className="text-slate-500">
+                          Fee: {formatIDR(fee)}
+                        </div>
+                        <div className="font-semibold text-slate-900">
+                          Bayar: {formatIDR(totalPayable)}
+                        </div>
+                      </td>
+
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${badge.cls}`}
+                        >
+                          <BadgeIcon className="w-3.5 h-3.5" />
+                          {badge.label}
+                        </span>
+                      </td>
+
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          {r.status === "pending" ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleReview(r, true)}
+                                className="rounded-lg bg-emerald-600 text-white px-2.5 py-1.5 text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                              >
+                                Setujui
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleReview(r, false)}
+                                className="rounded-lg border border-rose-200 bg-rose-50 text-rose-700 px-2.5 py-1.5 text-xs font-semibold hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                              >
+                                Tolak
+                              </button>
+                            </>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDetailTarget(r);
+                              setReviewNote(r.review_note ?? "");
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Detail
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Modal Detail Transaksi Top-Up */}
+      {detailTarget ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 flex flex-col gap-4 max-h-[90vh] overflow-y-auto shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Detail Transaksi Top-Up
+                </h2>
+                <p className="text-xs font-mono text-slate-500">
+                  #{detailTarget.id.slice(0, 8).toUpperCase()} ·{" "}
+                  {formatDateTime(detailTarget.created_at)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailTarget(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-slate-900">
+                  {detailTarget.drivers?.profiles?.full_name || "Driver"}
+                </p>
+                <p className="text-xs text-slate-500 font-mono">
+                  {detailTarget.drivers?.plate_number || "—"}
+                  {detailTarget.drivers?.profiles?.phone
+                    ? ` · ${detailTarget.drivers.profiles.phone}`
+                    : ""}
+                </p>
+              </div>
+              {detailTarget.drivers?.profiles?.phone ? (
+                <a
+                  href={createWhatsAppLink(
+                    detailTarget.drivers.profiles.phone,
+                    `Halo ${detailTarget.drivers.profiles.full_name}, terkait top-up saldo ${formatIDR(
+                      Number(detailTarget.amount)
+                    )}`
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 text-emerald-700 px-2.5 py-1.5 text-xs font-semibold hover:bg-emerald-100 shrink-0"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  WA Driver
+                </a>
+              ) : null}
+            </div>
+
+            <div className="rounded-xl border border-slate-200 p-3.5 flex flex-col gap-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Metode Pembayaran</span>
+                <span className="font-semibold text-slate-900">
+                  {detailTarget.payment_method?.name || "Transfer Manual"}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Saldo Masuk</span>
+                <span className="font-semibold text-slate-900 tabular-nums">
+                  {formatIDR(Number(detailTarget.amount))}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Fee Midtrans / Admin</span>
+                <span className="font-semibold text-slate-900 tabular-nums">
+                  {formatIDR(Number(detailTarget.fee_amount ?? 0))}
+                </span>
+              </div>
+              <div className="h-px bg-slate-200 my-0.5" />
+              <div className="flex justify-between text-sm font-bold text-slate-900">
+                <span>Total Dibayar Driver</span>
+                <span className="tabular-nums">
+                  {formatIDR(
+                    Number(
+                      detailTarget.total_payable ??
+                        Number(detailTarget.amount) +
+                          Number(detailTarget.fee_amount ?? 0)
+                    )
+                  )}
+                </span>
+              </div>
+            </div>
+
+            {detailTarget.note ? (
+              <div className="text-xs">
+                <span className="text-slate-500 block">Catatan Driver:</span>
+                <p className="text-slate-800 mt-0.5">{detailTarget.note}</p>
+              </div>
+            ) : null}
+
+            {detailTarget.status === "pending" ? (
+              <div className="flex flex-col gap-3 pt-2 border-t border-slate-200">
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Catatan Admin (Opsional)
+                  </span>
+                  <input
+                    type="text"
+                    value={reviewNote}
+                    onChange={(e) => setReviewNote(e.target.value)}
+                    placeholder="Contoh: Dana masuk via Midtrans / Mutasi bank"
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                  />
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={busyId === detailTarget.id}
+                    onClick={() =>
+                      handleReview(
+                        detailTarget,
+                        false,
+                        reviewNote.trim() || undefined
+                      )
+                    }
+                    className="flex-1 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 py-2.5 text-xs font-semibold hover:bg-rose-100 cursor-pointer"
+                  >
+                    Tolak Top-Up
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === detailTarget.id}
+                    onClick={() =>
+                      handleReview(
+                        detailTarget,
+                        true,
+                        reviewNote.trim() || undefined
+                      )
+                    }
+                    className="flex-1 rounded-xl bg-emerald-600 text-white py-2.5 text-xs font-semibold hover:bg-emerald-700 cursor-pointer"
+                  >
+                    Setujui &amp; Tambah Saldo
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs text-slate-600 flex flex-col gap-1">
+                <span>
+                  Direview pada:{" "}
+                  <strong>{formatDateTime(detailTarget.reviewed_at)}</strong>
+                </span>
+                {detailTarget.review_note ? (
+                  <span>
+                    Catatan Admin: <strong>{detailTarget.review_note}</strong>
+                  </span>
+                ) : null}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </AdminLayout>
+  );
+}

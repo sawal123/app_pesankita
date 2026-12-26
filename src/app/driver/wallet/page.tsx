@@ -378,7 +378,7 @@ export default function DriverWalletPage() {
           <div className="w-full max-w-md rounded-2xl bg-light-surface p-gutter-lg flex flex-col gap-gutter-md shadow-xl">
             <div className="flex items-center justify-between">
               <h2 className="font-headline text-headline-md text-light-on-surface">
-                {modalType === "topup" ? "Ajukan Top-Up Deposit" : "Tarik Dana"}
+                {modalType === "topup" ? "Top Up Saldo" : "Tarik Dana"}
               </h2>
               <button
                 type="button"
@@ -425,8 +425,9 @@ export default function DriverWalletPage() {
                 />
                 {modalType === "topup" ? (
                   <span className="font-body text-[11px] text-light-on-surface-variant">
-                    Transfer ke rekening platform terlebih dahulu, lalu kirim
-                    pengajuan ini. Admin akan memverifikasi dan menambah saldo.
+                    {selectedMethod?.provider === "manual"
+                      ? "Transfer ke rekening platform terlebih dahulu, lalu lanjutkan top up agar admin memverifikasi saldo."
+                      : "Pilih metode pembayaran di bawah untuk melihat rincian biaya & total bayar."}
                   </span>
                 ) : null}
               </label>
@@ -526,7 +527,7 @@ export default function DriverWalletPage() {
                 {submitting
                   ? "Memproses..."
                   : modalType === "topup"
-                  ? "Kirim Pengajuan Top-Up"
+                  ? "Top Up"
                   : "Konfirmasi Penarikan"}
               </button>
             </form>

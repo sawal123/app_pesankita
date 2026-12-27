@@ -33,6 +33,8 @@ import { formatIDR } from "@/lib/utils/format";
 import { haversineKm } from "@/lib/utils/distance";
 import { playOrderAlarm, stopOrderAlarm } from "@/lib/utils/order-sound";
 
+const SCAN_RADIUS_OPTIONS = [5, 10, 15, 20, 30] as const;
+
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "DR";
@@ -58,12 +60,15 @@ export default function DriverHomePage() {
   const [skippedIds, setSkippedIds] = useState<string[]>([]);
   const [activeOrder, setActiveOrder] = useState<DriverOrderRow | null>(null);
   const [nearbyBranches, setNearbyBranches] = useState<NearbyBranchRow[]>([]);
+  const [scanRadiusKm, setScanRadiusKm] = useState<number>(5);
+  const [scanningBranches, setScanningBranches] = useState(false);
   const [loadingData, setLoadingData] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const knownOrderIdsRef = useRef<Set<string> | null>(null);
   const skippedIdsRef = useRef<Set<string>>(new Set());
+  const scanRadiusRef = useRef<number>(5);
 
   const skippedStorageKey = driver
     ? `kitapesan_driver_rejected_orders_${driver.id}`
@@ -112,11 +117,15 @@ export default function DriverHomePage() {
     if (!driver || driver.status !== "active") return;
     setActionError(null);
     try {
+      const driverCoords =
+        driver.current_lat != null && driver.current_lng != null
+          ? { lat: driver.current_lat, lng: driver.current_lng }
+          : null;
       const [m, avail, active, branches] = await Promise.all([
         getDriverTodayMetrics(driver.id),
         getAvailableOrdersForDriver(),
         getDriverActiveOrder(driver.id),
-        getNearbyActiveBranches(),
+        getNearbyActiveBranches(driverCoords, scanRadiusRef.current),
       ]);
       setMetrics(m);
       setAvailableOrders(avail);
@@ -155,6 +164,29 @@ export default function DriverHomePage() {
       ]);
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const handleChangeScanRadius = async (nextRadius: number) => {
+    if (nextRadius === scanRadiusKm && !scanningBranches) return;
+    setScanRadiusKm(nextRadius);
+    scanRadiusRef.current = nextRadius;
+    if (!driver || driver.current_lat == null || driver.current_lng == null) {
+      return;
+    }
+    setScanningBranches(true);
+    try {
+      const branches = await getNearbyActiveBranches(
+        { lat: driver.current_lat, lng: driver.current_lng },
+        nextRadius
+      );
+      setNearbyBranches(branches);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Gagal memindai warung terdekat."
+      );
+    } finally {
+      setScanningBranches(false);
     }
   };
 
@@ -494,55 +526,94 @@ export default function DriverHomePage() {
           </section>
         )}
 
-        {/* Busy Branches Nearby */}
+        {/* Busy Branches Nearby (Radius 5 - 30 km) */}
         <section className="flex flex-col gap-gutter-md">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="font-headline text-headline-md text-light-on-surface">
               Cabang Buka Terdekat
             </h2>
-            <span className="font-body text-body-sm text-light-on-surface-variant">
-              {nearbyBranches.length} cabang aktif
+            <span className="font-body text-body-sm text-light-on-surface-variant shrink-0">
+              {nearbyBranches.length} cabang (≤ {scanRadiusKm} km)
             </span>
           </div>
 
-          <div className="flex flex-col gap-gutter-sm">
-            {nearbyBranches.map((branch) => {
-              const distKm =
-                driver.current_lat != null && driver.current_lng != null
-                  ? haversineKm(
-                      driver.current_lat,
-                      driver.current_lng,
-                      branch.lat,
-                      branch.lng
-                    )
-                  : null;
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <span className="font-label text-label-sm text-light-on-surface-variant shrink-0 mr-0.5">
+              Radius:
+            </span>
+            {SCAN_RADIUS_OPTIONS.map((km) => {
+              const active = scanRadiusKm === km;
               return (
-                <div
-                  key={branch.id}
-                  className="rounded-xl bg-light-surface-container-low p-gutter-md flex items-center justify-between gap-gutter-md"
+                <button
+                  key={km}
+                  type="button"
+                  disabled={scanningBranches}
+                  onClick={() => handleChangeScanRadius(km)}
+                  className={`shrink-0 rounded-full px-3 py-1 font-label text-label-sm transition-all active:scale-95 cursor-pointer disabled:opacity-60 ${
+                    active
+                      ? "bg-ink text-brand-gold"
+                      : "bg-light-surface-container-low border border-light-outline-variant text-light-on-surface-variant hover:text-light-on-surface"
+                  }`}
                 >
-                  <div className="flex items-center gap-gutter-md min-w-0">
-                    <span className="w-10 h-10 rounded-full bg-light-surface-container-lowest border border-light-outline-variant inline-flex items-center justify-center shrink-0">
-                      <Store className="w-4 h-4 text-light-on-surface" />
-                    </span>
-                    <div className="flex flex-col gap-0.5 min-w-0">
-                      <h3 className="font-label text-label-lg text-light-on-surface truncate">
-                        {branch.merchants?.name || "Warung"} •{" "}
-                        {branch.branch_name}
-                      </h3>
-                      <span className="font-body text-body-sm text-light-on-surface-variant truncate tabular-nums">
-                        {distKm !== null ? `${distKm} km • ` : ""}
-                        {branch.address_text}
-                      </span>
-                    </div>
-                  </div>
-                  <span className="shrink-0 rounded-full bg-success/15 text-success px-gutter-md py-1 font-label text-label-sm">
-                    Buka
-                  </span>
-                </div>
+                  {km} km
+                </button>
               );
             })}
           </div>
+
+          {scanningBranches ? (
+            <div className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-lg flex items-center justify-center gap-2 text-light-on-surface-variant font-body text-body-sm">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Memindai warung dalam radius {scanRadiusKm} km...</span>
+            </div>
+          ) : nearbyBranches.length === 0 ? (
+            <div className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-lg text-center font-body text-body-sm text-light-on-surface-variant">
+              {driver.current_lat == null || driver.current_lng == null
+                ? `Lokasi GPS belum tersimpan. Aktifkan status Online agar lokasi terdeteksi dan warung dalam radius ${scanRadiusKm} km tampil.`
+                : `Belum ada cabang warung buka dalam radius ${scanRadiusKm} km dari lokasi Anda.`}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-gutter-sm">
+              {nearbyBranches.map((branch) => {
+                const distKm =
+                  typeof branch.distance_km === "number"
+                    ? branch.distance_km
+                    : driver.current_lat != null && driver.current_lng != null
+                    ? haversineKm(
+                        driver.current_lat,
+                        driver.current_lng,
+                        branch.lat,
+                        branch.lng
+                      )
+                    : null;
+                return (
+                  <div
+                    key={branch.id}
+                    className="rounded-xl bg-light-surface-container-low p-gutter-md flex items-center justify-between gap-gutter-md"
+                  >
+                    <div className="flex items-center gap-gutter-md min-w-0">
+                      <span className="w-10 h-10 rounded-full bg-light-surface-container-lowest border border-light-outline-variant inline-flex items-center justify-center shrink-0">
+                        <Store className="w-4 h-4 text-light-on-surface" />
+                      </span>
+                      <div className="flex flex-col gap-0.5 min-w-0">
+                        <h3 className="font-label text-label-lg text-light-on-surface truncate">
+                          {branch.merchants?.name || "Warung"} •{" "}
+                          {branch.branch_name}
+                        </h3>
+                        <span className="font-body text-body-sm text-light-on-surface-variant truncate tabular-nums">
+                          {distKm !== null ? `${distKm} km • ` : ""}
+                          {branch.address_text}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-success/15 text-success px-gutter-md py-1 font-label text-label-sm">
+                      Buka
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
       </main>
 

@@ -1,4 +1,5 @@
 import { supabase } from "@/lib/supabase/client";
+import { haversineKm } from "@/lib/utils/distance";
 import { compressImageFile } from "@/lib/utils/image";
 import type {
   Driver,
@@ -34,6 +35,7 @@ export interface NearbyBranchRow extends MerchantBranch {
   merchants: {
     name: string;
   } | null;
+  distance_km?: number;
 }
 
 // ============================================================================
@@ -250,16 +252,40 @@ export async function getDriverActiveOrder(
   return data as DriverOrderRow | null;
 }
 
-export async function getNearbyActiveBranches(): Promise<NearbyBranchRow[]> {
+export async function getNearbyActiveBranches(
+  coords?: { lat: number; lng: number } | null,
+  radiusKm = 5
+): Promise<NearbyBranchRow[]> {
+  if (!coords) {
+    return [];
+  }
+
+  // Pre-filter dengan bounding box di DB supaya hemat bandwidth, lalu filter akurat via Haversine
+  const latDelta = radiusKm / 111;
+  const cosLat = Math.max(0.01, Math.cos((coords.lat * Math.PI) / 180));
+  const lngDelta = radiusKm / (111 * cosLat);
+
   const { data, error } = await supabase
     .from("merchant_branches")
     .select("*, merchants(name)")
     .eq("is_active", true)
     .eq("is_open", true)
-    .limit(6);
+    .gte("lat", coords.lat - latDelta)
+    .lte("lat", coords.lat + latDelta)
+    .gte("lng", coords.lng - lngDelta)
+    .lte("lng", coords.lng + lngDelta);
 
   if (error) throw error;
-  return (data ?? []) as NearbyBranchRow[];
+
+  const branches = ((data ?? []) as NearbyBranchRow[])
+    .map((branch) => ({
+      ...branch,
+      distance_km: haversineKm(coords.lat, coords.lng, branch.lat, branch.lng),
+    }))
+    .filter((branch) => branch.distance_km <= radiusKm)
+    .sort((a, b) => a.distance_km - b.distance_km);
+
+  return branches;
 }
 
 export async function claimDriverOrder(orderId: string): Promise<Order> {

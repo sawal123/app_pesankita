@@ -52,6 +52,20 @@ function formatCountdown(totalSec: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (
+    typeof err === "object" &&
+    err !== null &&
+    "message" in err &&
+    typeof (err as { message?: unknown }).message === "string" &&
+    (err as { message: string }).message.trim()
+  ) {
+    return (err as { message: string }).message;
+  }
+  return fallback;
+}
+
 export default function DriverHomePage() {
   const router = useRouter();
   const {
@@ -122,9 +136,7 @@ export default function DriverHomePage() {
       }
       knownOfferIdsRef.current = incomingIds;
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Gagal memuat data order."
-      );
+      setActionError(extractErrorMessage(err, "Gagal memuat data order."));
     } finally {
       setLoadingData(false);
     }
@@ -314,7 +326,7 @@ export default function DriverHomePage() {
         setDriver({ ...driver, ...updated });
       } catch (err) {
         setActionError(
-          err instanceof Error ? err.message : "Gagal mengubah status online."
+          extractErrorMessage(err, "Gagal mengubah status online.")
         );
       } finally {
         setTogglingOnline(false);
@@ -377,39 +389,96 @@ export default function DriverHomePage() {
             </span>
           </div>
         </div>
-
-        <button
-          type="button"
-          disabled={togglingOnline || (!driver.is_online && isInCooldown)}
-          onClick={handleToggleOnline}
-          className={`shrink-0 inline-flex items-center gap-gutter-xs rounded-full px-gutter-md py-gutter-xs font-label text-label-md cursor-pointer transition-colors disabled:opacity-60 ${
-            driver.is_online
-              ? "bg-success text-on-success"
-              : isInCooldown
-              ? "bg-light-error-container text-light-on-error-container"
-              : "bg-light-surface-container text-light-on-surface-variant border border-light-outline-variant"
-          }`}
-        >
-          {togglingOnline ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : driver.is_online ? (
-            <Radio className="w-4 h-4" />
-          ) : isInCooldown ? (
-            <Clock className="w-4 h-4" />
-          ) : (
-            <Power className="w-4 h-4" />
-          )}
-          <span>
-            {driver.is_online
-              ? "Aktif"
-              : isInCooldown
-              ? `Jeda ${formatCountdown(cooldownRemainingSec)}`
-              : "Offline"}
-          </span>
-        </button>
       </header>
 
       <main className="px-page-margin flex flex-col gap-gutter-xl">
+        {/* Prominent ON / OFF Control Button */}
+        <section>
+          <button
+            type="button"
+            disabled={togglingOnline || (!driver.is_online && isInCooldown)}
+            onClick={handleToggleOnline}
+            className={`w-full rounded-2xl p-4 flex items-center justify-between gap-gutter-md text-left shadow-sm transition-all active:scale-[0.98] cursor-pointer disabled:opacity-70 ${
+              driver.is_online
+                ? "bg-success text-on-success shadow-success/25"
+                : isInCooldown
+                ? "bg-light-error-container text-light-on-error-container border border-light-error/30"
+                : "bg-ink text-on-ink shadow-ink/20"
+            }`}
+          >
+            <div className="flex items-center gap-gutter-md min-w-0">
+              <span
+                className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
+                  driver.is_online
+                    ? "bg-white/20 text-on-success"
+                    : isInCooldown
+                    ? "bg-light-error/15 text-light-on-error-container"
+                    : "bg-brand-gold text-on-brand-gold"
+                }`}
+              >
+                {togglingOnline ? (
+                  <Loader2 className="w-6 h-6 animate-spin" />
+                ) : driver.is_online ? (
+                  <Radio className="w-6 h-6 animate-pulse" />
+                ) : isInCooldown ? (
+                  <Clock className="w-6 h-6" />
+                ) : (
+                  <Power className="w-6 h-6" />
+                )}
+              </span>
+
+              <div className="flex flex-col min-w-0">
+                <span className="font-headline text-title-md leading-tight">
+                  {togglingOnline
+                    ? "Memperbarui Status..."
+                    : driver.is_online
+                    ? "Status Aktif (ON)"
+                    : isInCooldown
+                    ? `Masa Jeda (${formatCountdown(cooldownRemainingSec)})`
+                    : "Status Offline (OFF)"}
+                </span>
+                <span
+                  className={`font-body text-body-sm truncate mt-0.5 ${
+                    driver.is_online
+                      ? "text-on-success/85"
+                      : isInCooldown
+                      ? "text-light-on-error-container/85"
+                      : "text-on-ink/75"
+                  }`}
+                >
+                  {driver.is_online
+                    ? "Siap terima order · Ketuk untuk OFF"
+                    : isInCooldown
+                    ? "Tunggu waktu jeda selesai untuk ON"
+                    : "Ketuk tombol ini untuk mulai terima order"}
+                </span>
+              </div>
+            </div>
+
+            {/* Visual ON/OFF Switch Pill */}
+            <div
+              className={`shrink-0 w-14 h-8 rounded-full p-1 flex items-center transition-colors ${
+                driver.is_online
+                  ? "bg-white/25 justify-end"
+                  : isInCooldown
+                  ? "bg-light-error/20 justify-start"
+                  : "bg-white/15 justify-start"
+              }`}
+            >
+              <span
+                className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold shadow-xs ${
+                  driver.is_online
+                    ? "bg-white text-success"
+                    : isInCooldown
+                    ? "bg-light-error text-on-error"
+                    : "bg-brand-gold text-on-brand-gold"
+                }`}
+              >
+                {driver.is_online ? "ON" : "OFF"}
+              </span>
+            </div>
+          </button>
+        </section>
         {isInCooldown ? (
           <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-md flex items-start gap-gutter-sm">
             <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5" />

@@ -13,6 +13,8 @@ import {
   Navigation,
   RefreshCw,
   Wallet,
+  Clock,
+  ShieldAlert,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
@@ -20,12 +22,13 @@ import { DriverStateGate } from "@/components/driver/DriverStateGate";
 import { useDriverContext } from "@/lib/store/use-driver-context";
 import { supabase } from "@/lib/supabase/client";
 import {
-  claimDriverOrder,
-  getAvailableOrdersForDriver,
   getDriverActiveOrder,
   getDriverTodayMetrics,
+  getMyActiveOrderOffers,
   getNearbyActiveBranches,
+  respondDriverOffer,
   toggleDriverOnline,
+  type DriverOrderOfferRow,
   type DriverOrderRow,
   type NearbyBranchRow,
 } from "@/lib/supabase/queries/driver";
@@ -42,6 +45,13 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
+function formatCountdown(totalSec: number): string {
+  const safe = Math.max(0, Math.ceil(totalSec));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
 export default function DriverHomePage() {
   const router = useRouter();
   const {
@@ -56,62 +66,23 @@ export default function DriverHomePage() {
 
   const [togglingOnline, setTogglingOnline] = useState(false);
   const [metrics, setMetrics] = useState({ todayEarnings: 0, tripCount: 0 });
-  const [availableOrders, setAvailableOrders] = useState<DriverOrderRow[]>([]);
-  const [skippedIds, setSkippedIds] = useState<string[]>([]);
+  const [offers, setOffers] = useState<DriverOrderOfferRow[]>([]);
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [activeOrder, setActiveOrder] = useState<DriverOrderRow | null>(null);
   const [nearbyBranches, setNearbyBranches] = useState<NearbyBranchRow[]>([]);
   const [scanRadiusKm, setScanRadiusKm] = useState<number>(5);
   const [scanningBranches, setScanningBranches] = useState(false);
   const [loadingData, setLoadingData] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [claimingId, setClaimingId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const knownOrderIdsRef = useRef<Set<string> | null>(null);
-  const skippedIdsRef = useRef<Set<string>>(new Set());
-  const scanRadiusRef = useRef<number>(5);
-
-  const skippedStorageKey = driver
-    ? `kitapesan_driver_rejected_orders_${driver.id}`
-    : null;
-
-  useEffect(() => {
-    if (!skippedStorageKey) return;
-    try {
-      const raw = localStorage.getItem(skippedStorageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          const valid = parsed.filter(
-            (id): id is string => typeof id === "string"
-          );
-          setSkippedIds(valid);
-          skippedIdsRef.current = new Set(valid);
-        }
-      }
-    } catch {
-      // Ignore storage read error
-    }
-  }, [skippedStorageKey]);
-
-  const handleSkipOrder = useCallback(
-    (orderId: string) => {
-      stopOrderAlarm();
-      setSkippedIds((prev) => {
-        if (prev.includes(orderId)) return prev;
-        const next = [...prev, orderId].slice(-100);
-        skippedIdsRef.current = new Set(next);
-        if (skippedStorageKey) {
-          try {
-            localStorage.setItem(skippedStorageKey, JSON.stringify(next));
-          } catch {
-            // Ignore storage write error
-          }
-        }
-        return next;
-      });
-    },
-    [skippedStorageKey]
+  const [respondingOfferId, setRespondingOfferId] = useState<string | null>(
+    null
   );
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [penaltyNotice, setPenaltyNotice] = useState<string | null>(null);
+  const knownOfferIdsRef = useRef<Set<string> | null>(null);
+  const expiredHandledRef = useRef<Set<string>>(new Set());
+  const scanRadiusRef = useRef<number>(5);
 
   const loadDashboardData = useCallback(async () => {
     if (!driver || driver.status !== "active") return;
@@ -121,30 +92,35 @@ export default function DriverHomePage() {
         driver.current_lat != null && driver.current_lng != null
           ? { lat: driver.current_lat, lng: driver.current_lng }
           : null;
-      const [m, avail, active, branches] = await Promise.all([
+      const [m, incomingOffers, active, branches] = await Promise.all([
         getDriverTodayMetrics(driver.id),
-        getAvailableOrdersForDriver(),
+        getMyActiveOrderOffers(),
         getDriverActiveOrder(driver.id),
         getNearbyActiveBranches(driverCoords, scanRadiusRef.current),
       ]);
       setMetrics(m);
-      setAvailableOrders(avail);
+      setOffers(incomingOffers);
       setActiveOrder(active);
       setNearbyBranches(branches);
 
-      // Bunyikan dering alarm jika ada order baru masuk (yang belum ditolak) saat driver online
-      const incomingIds = new Set(avail.map((o) => o.id));
-      if (knownOrderIdsRef.current !== null && driver.is_online && !active) {
-        const hasNewOrder = avail.some(
-          (o) =>
-            !knownOrderIdsRef.current!.has(o.id) &&
-            !skippedIdsRef.current.has(o.id)
+      if (incomingOffers.length > 0 && incomingOffers[0].server_now) {
+        const serverTs = new Date(incomingOffers[0].server_now).getTime();
+        if (Number.isFinite(serverTs)) {
+          setClockOffsetMs(serverTs - Date.now());
+        }
+      }
+
+      // Bunyikan dering alarm jika ada tawaran eksklusif baru masuk saat driver online
+      const incomingIds = new Set(incomingOffers.map((o) => o.offer_id));
+      if (knownOfferIdsRef.current !== null && driver.is_online && !active) {
+        const hasNewOffer = incomingOffers.some(
+          (o) => !knownOfferIdsRef.current!.has(o.offer_id)
         );
-        if (hasNewOrder) {
+        if (hasNewOffer) {
           playOrderAlarm();
         }
       }
-      knownOrderIdsRef.current = incomingIds;
+      knownOfferIdsRef.current = incomingIds;
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : "Gagal memuat data order."
@@ -196,7 +172,19 @@ export default function DriverHomePage() {
     loadDashboardData();
 
     const channel = supabase
-      .channel(`driver-orders-feed-${driver.id}`)
+      .channel(`driver-dispatch-feed-${driver.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "order_offers",
+          filter: `driver_id=eq.${driver.id}`,
+        },
+        () => {
+          loadDashboardData();
+        }
+      )
       .on(
         "postgres_changes",
         {
@@ -210,16 +198,115 @@ export default function DriverHomePage() {
       )
       .subscribe();
 
+    // Poll ringan setiap 6 detik saat online & tidak sedang mengantar
+    // agar rotasi antrean dari driver lain yang timeout tetap mulus
+    const pollTimer = window.setInterval(() => {
+      if (driver.is_online) {
+        loadDashboardData();
+      }
+    }, 6000);
+
     return () => {
+      window.clearInterval(pollTimer);
       supabase.removeChannel(channel);
     };
   }, [driver, loadDashboardData]);
 
+  const cooldownUntilMs = useMemo(() => {
+    if (!driver?.cooldown_until) return 0;
+    const ts = new Date(driver.cooldown_until).getTime();
+    return Number.isFinite(ts) ? ts : 0;
+  }, [driver?.cooldown_until]);
+
+  const cooldownRemainingSec = Math.max(
+    0,
+    Math.ceil((cooldownUntilMs - (nowMs + clockOffsetMs)) / 1000)
+  );
+  const isInCooldown = cooldownRemainingSec > 0;
+
+  // Tick 1 detik saat ada tawaran aktif atau sedang cooldown
+  useEffect(() => {
+    if (offers.length === 0 && !isInCooldown) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [offers.length, isInCooldown]);
+
+  const handleRespondOffer = useCallback(
+    async (offerId: string, action: "accept" | "reject" | "expire") => {
+      stopOrderAlarm();
+      setRespondingOfferId(offerId);
+      setActionError(null);
+      try {
+        const res = await respondDriverOffer(offerId, action);
+        if (res.accepted) {
+          router.push("/driver/active");
+          return;
+        }
+        setOffers((prev) => prev.filter((o) => o.offer_id !== offerId));
+        if (res.auto_offline && driver) {
+          setDriver({
+            ...driver,
+            is_online: false,
+            cooldown_until: res.cooldown_until,
+            consecutive_rejects: res.consecutive_rejects ?? 0,
+            daily_reject_count:
+              res.daily_reject_count ?? driver.daily_reject_count,
+          });
+          setPenaltyNotice(
+            res.reason ||
+              "Status Anda diubah menjadi Offline sementara karena penolakan/pengabaian order."
+          );
+        } else if (action === "reject" || action === "expire") {
+          await reloadDriver(true);
+        }
+        await loadDashboardData();
+      } catch (err) {
+        setActionError(
+          err instanceof Error
+            ? err.message
+            : "Gagal memproses respon tawaran order."
+        );
+        await loadDashboardData();
+      } finally {
+        setRespondingOfferId(null);
+      }
+    },
+    [driver, loadDashboardData, reloadDriver, router, setDriver]
+  );
+
+  // Otomatis teruskan ke driver berikutnya begitu timer 20 detik habis
+  useEffect(() => {
+    if (offers.length === 0) return;
+    const syncedNow = nowMs + clockOffsetMs;
+    for (const offer of offers) {
+      const expiresMs = new Date(offer.expires_at).getTime();
+      if (
+        Number.isFinite(expiresMs) &&
+        syncedNow >= expiresMs &&
+        !expiredHandledRef.current.has(offer.offer_id)
+      ) {
+        expiredHandledRef.current.add(offer.offer_id);
+        handleRespondOffer(offer.offer_id, "expire");
+      }
+    }
+  }, [offers, nowMs, clockOffsetMs, handleRespondOffer]);
+
   const handleToggleOnline = async () => {
     if (!driver || togglingOnline) return;
     const nextOnline = !driver.is_online;
+    if (nextOnline && isInCooldown) {
+      setActionError(
+        `Anda sedang dalam masa jeda (cooldown). Silakan tunggu ${formatCountdown(
+          cooldownRemainingSec
+        )} lagi sebelum kembali Online.`
+      );
+      return;
+    }
     setTogglingOnline(true);
     setActionError(null);
+    if (nextOnline) setPenaltyNotice(null);
 
     const updateStatus = async (coords?: { lat: number; lng: number }) => {
       try {
@@ -251,27 +338,6 @@ export default function DriverHomePage() {
       await updateStatus();
     }
   };
-
-  const handleClaimOrder = async (orderId: string) => {
-    stopOrderAlarm();
-    setClaimingId(orderId);
-    setActionError(null);
-    try {
-      await claimDriverOrder(orderId);
-      router.push("/driver/active");
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Gagal mengambil order."
-      );
-      setClaimingId(null);
-      loadDashboardData();
-    }
-  };
-
-  const visibleOrders = useMemo(
-    () => availableOrders.filter((o) => !skippedIds.includes(o.id)),
-    [availableOrders, skippedIds]
-  );
 
   if (
     ctxLoading ||
@@ -314,11 +380,13 @@ export default function DriverHomePage() {
 
         <button
           type="button"
-          disabled={togglingOnline}
+          disabled={togglingOnline || (!driver.is_online && isInCooldown)}
           onClick={handleToggleOnline}
           className={`shrink-0 inline-flex items-center gap-gutter-xs rounded-full px-gutter-md py-gutter-xs font-label text-label-md cursor-pointer transition-colors disabled:opacity-60 ${
             driver.is_online
               ? "bg-success text-on-success"
+              : isInCooldown
+              ? "bg-light-error-container text-light-on-error-container"
               : "bg-light-surface-container text-light-on-surface-variant border border-light-outline-variant"
           }`}
         >
@@ -326,14 +394,41 @@ export default function DriverHomePage() {
             <Loader2 className="w-4 h-4 animate-spin" />
           ) : driver.is_online ? (
             <Radio className="w-4 h-4" />
+          ) : isInCooldown ? (
+            <Clock className="w-4 h-4" />
           ) : (
             <Power className="w-4 h-4" />
           )}
-          <span>{driver.is_online ? "Aktif" : "Offline"}</span>
+          <span>
+            {driver.is_online
+              ? "Aktif"
+              : isInCooldown
+              ? `Jeda ${formatCountdown(cooldownRemainingSec)}`
+              : "Offline"}
+          </span>
         </button>
       </header>
 
       <main className="px-page-margin flex flex-col gap-gutter-xl">
+        {isInCooldown ? (
+          <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-md flex items-start gap-gutter-sm">
+            <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5" />
+            <div className="flex flex-col gap-0.5">
+              <p className="font-label text-label-md">
+                Masa Jeda Aktif ({formatCountdown(cooldownRemainingSec)})
+              </p>
+              <p className="font-body text-body-sm opacity-90">
+                {penaltyNotice ||
+                  "Status Anda diubah menjadi Offline sementara karena penolakan/pengabaian order. Anda dapat kembali Online setelah waktu jeda selesai."}
+              </p>
+            </div>
+          </div>
+        ) : penaltyNotice ? (
+          <div className="rounded-xl bg-brand-gold/20 border border-brand-gold/40 text-light-on-surface px-gutter-md py-gutter-sm font-body text-body-sm">
+            {penaltyNotice}
+          </div>
+        ) : null}
+
         {actionError ? (
           <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
             {actionError}
@@ -405,31 +500,63 @@ export default function DriverHomePage() {
             <Loader2 className="w-4 h-4 animate-spin" />
             <span>Mencari order tersedia...</span>
           </div>
-        ) : driver.is_online && visibleOrders.length > 0 ? (
+        ) : driver.is_online && offers.length > 0 ? (
           <div className="flex flex-col gap-gutter-md">
-            {visibleOrders.map((order) => {
-              const isClaiming = claimingId === order.id;
+            {offers.map((offer) => {
+              const order = offer.order;
+              const isResponding = respondingOfferId === offer.offer_id;
+              const offeredMs = new Date(offer.offered_at).getTime();
+              const expiresMs = new Date(offer.expires_at).getTime();
+              const totalMs = Math.max(1000, expiresMs - offeredMs);
+              const remainingMs = Math.max(
+                0,
+                expiresMs - (nowMs + clockOffsetMs)
+              );
+              const remainingSec = Math.ceil(remainingMs / 1000);
+              const progressPct = Math.max(
+                0,
+                Math.min(100, (remainingMs / totalMs) * 100)
+              );
+
               return (
                 <section
-                  key={order.id}
-                  className="rounded-xl bg-ink text-on-ink p-gutter-lg flex flex-col gap-gutter-lg"
+                  key={offer.offer_id}
+                  className="rounded-xl bg-ink text-on-ink p-gutter-lg flex flex-col gap-gutter-md"
                 >
                   <div className="flex items-center justify-between gap-gutter-sm">
                     <span className="inline-flex items-center gap-gutter-xs rounded-full bg-brand-gold text-on-brand-gold px-gutter-md py-gutter-xs font-label text-label-sm">
                       <BellRing className="w-3.5 h-3.5" />
                       {order.status === "ready"
-                        ? "Siap Diambil"
-                        : "Sedang Dimasak"}
+                        ? "Tawaran • Siap Diambil"
+                        : "Tawaran • Sedang Dimasak"}
                     </span>
-                    <span className="font-mono text-mono-sm text-on-ink/80 tabular-nums">
-                      {order.order_code}
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-mono text-mono-sm font-bold tabular-nums ${
+                        remainingSec <= 5
+                          ? "bg-light-error text-on-error animate-pulse"
+                          : "bg-dark-surface-container-high text-brand-gold"
+                      }`}
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      {remainingSec} dtk
                     </span>
+                  </div>
+
+                  {/* Progress Bar Countdown */}
+                  <div className="w-full h-1.5 rounded-full bg-dark-surface-container-high overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-500 ${
+                        remainingSec <= 5 ? "bg-light-error" : "bg-brand-gold"
+                      }`}
+                      style={{ width: `${progressPct}%` }}
+                    />
                   </div>
 
                   <div className="flex items-baseline justify-between gap-gutter-md">
                     <div className="flex flex-col gap-gutter-xs">
                       <span className="font-body text-body-sm text-on-ink/80">
-                        Ongkos Pengantaran
+                        Ongkos Pengantaran ·{" "}
+                        <span className="font-mono">{order.order_code}</span>
                       </span>
                       <span className="font-headline text-headline-lg text-brand-gold tabular-nums">
                         {formatIDR(Number(order.delivery_fee))}
@@ -474,19 +601,23 @@ export default function DriverHomePage() {
                   <div className="grid grid-cols-2 gap-gutter-md">
                     <button
                       type="button"
-                      disabled={isClaiming}
-                      onClick={() => handleSkipOrder(order.id)}
+                      disabled={isResponding}
+                      onClick={() =>
+                        handleRespondOffer(offer.offer_id, "reject")
+                      }
                       className="inline-flex items-center justify-center rounded-full bg-dark-surface-container-high text-on-ink px-gutter-lg py-gutter-md font-label text-label-md cursor-pointer active:scale-95 transition-transform disabled:opacity-50"
                     >
                       Lewati
                     </button>
                     <button
                       type="button"
-                      disabled={isClaiming}
-                      onClick={() => handleClaimOrder(order.id)}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-full bg-brand-gold text-on-brand-gold px-gutter-lg py-gutter-md font-label text-label-md cursor-pointer disabled:opacity-50"
+                      disabled={isResponding}
+                      onClick={() =>
+                        handleRespondOffer(offer.offer_id, "accept")
+                      }
+                      className="inline-flex items-center justify-center gap-1.5 rounded-full bg-brand-gold text-on-brand-gold px-gutter-lg py-gutter-md font-label text-label-md cursor-pointer active:scale-95 transition-transform disabled:opacity-50"
                     >
-                      {isClaiming ? (
+                      {isResponding ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
                       ) : null}
                       Terima Order

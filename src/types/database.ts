@@ -54,6 +54,11 @@ export interface Driver {
   current_lng: number | null;
   wallet_balance: number;
   verified_at: string | null;
+  last_order_at?: string | null;
+  consecutive_rejects?: number;
+  daily_reject_count?: number;
+  daily_reject_date?: string | null;
+  cooldown_until?: string | null;
 }
 
 export interface Merchant {
@@ -160,6 +165,9 @@ export interface PlatformSettings {
   service_food_active: boolean;
   service_ride_active: boolean;
   require_online_driver?: boolean;
+  offer_timeout_seconds?: number;
+  max_consecutive_rejects?: number;
+  reject_cooldown_minutes?: number;
 }
 
 export interface DriverWalletLog {

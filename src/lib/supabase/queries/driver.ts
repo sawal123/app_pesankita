@@ -38,6 +38,49 @@ export interface NearbyBranchRow extends MerchantBranch {
   distance_km?: number;
 }
 
+export interface DriverOrderOfferRow {
+  offer_id: string;
+  order_id: string;
+  driver_id: string;
+  offer_status: "offered" | "accepted" | "rejected" | "expired";
+  offered_at: string;
+  expires_at: string;
+  server_now: string;
+  order: {
+    id: string;
+    order_code: string;
+    status: string;
+    pickup_address: string;
+    dropoff_address: string;
+    delivery_fee: number;
+    distance_km: number;
+    total_amount: number;
+    payment_method: string;
+    created_at: string;
+    branch: {
+      branch_name: string;
+      address_text: string;
+      lat: number;
+      lng: number;
+      phone_wa: string;
+      merchants: {
+        name: string;
+      } | null;
+    } | null;
+  };
+}
+
+export interface OfferResponseResult {
+  accepted: boolean;
+  already_handled?: boolean;
+  order_id?: string;
+  auto_offline: boolean;
+  cooldown_until: string | null;
+  consecutive_rejects?: number;
+  daily_reject_count?: number;
+  reason?: string | null;
+}
+
 // ============================================================================
 // DRIVER PROFILE & REGISTRATION
 // ============================================================================
@@ -295,6 +338,24 @@ export async function claimDriverOrder(orderId: string): Promise<Order> {
 
   if (error) throw error;
   return data as Order;
+}
+
+export async function getMyActiveOrderOffers(): Promise<DriverOrderOfferRow[]> {
+  const { data, error } = await supabase.rpc("get_my_active_order_offers");
+  if (error) throw error;
+  return ((data ?? []) as DriverOrderOfferRow[]);
+}
+
+export async function respondDriverOffer(
+  offerId: string,
+  action: "accept" | "reject" | "expire"
+): Promise<OfferResponseResult> {
+  const { data, error } = await supabase.rpc("respond_driver_offer", {
+    p_offer_id: offerId,
+    p_action: action,
+  });
+  if (error) throw error;
+  return data as OfferResponseResult;
 }
 
 export async function startOrderDelivery(orderId: string): Promise<Order> {

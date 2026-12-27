@@ -44,6 +44,9 @@ export default function AdminSettingsPage() {
   const [foodEnabled, setFoodEnabled] = useState(true);
   const [rideEnabled, setRideEnabled] = useState(false);
   const [requireOnlineDriver, setRequireOnlineDriver] = useState(true);
+  const [offerTimeoutSec, setOfferTimeoutSec] = useState("20");
+  const [maxConsecutiveRejects, setMaxConsecutiveRejects] = useState("3");
+  const [rejectCooldownMin, setRejectCooldownMin] = useState("15");
 
   useEffect(() => {
     if (!adminReady) return;
@@ -66,6 +69,9 @@ export default function AdminSettingsPage() {
         setFoodEnabled(data.service_food_active);
         setRideEnabled(data.service_ride_active);
         setRequireOnlineDriver(data.require_online_driver ?? true);
+        setOfferTimeoutSec(String(data.offer_timeout_seconds ?? 20));
+        setMaxConsecutiveRejects(String(data.max_consecutive_rejects ?? 3));
+        setRejectCooldownMin(String(data.reject_cooldown_minutes ?? 15));
       })
       .catch((err) => {
         if (!active) return;
@@ -94,6 +100,9 @@ export default function AdminSettingsPage() {
     const parsedCommissionPct = Number(commissionPct);
     const parsedAppFeePct = Number(appFeePct);
     const parsedMinDeposit = Number(minDeposit);
+    const parsedOfferTimeout = Number(offerTimeoutSec);
+    const parsedMaxRejects = Number(maxConsecutiveRejects);
+    const parsedCooldownMin = Number(rejectCooldownMin);
 
     if (
       !baseDistance.trim() ||
@@ -103,17 +112,47 @@ export default function AdminSettingsPage() {
       !commissionPct.trim() ||
       !appFeePct.trim() ||
       !minDeposit.trim() ||
+      !offerTimeoutSec.trim() ||
+      !maxConsecutiveRejects.trim() ||
+      !rejectCooldownMin.trim() ||
       !Number.isFinite(parsedBaseDistance) ||
       !Number.isFinite(parsedBaseFee) ||
       !Number.isFinite(parsedPerKmFee) ||
       !Number.isFinite(parsedDriverRadius) ||
       !Number.isFinite(parsedCommissionPct) ||
       !Number.isFinite(parsedAppFeePct) ||
-      !Number.isFinite(parsedMinDeposit)
+      !Number.isFinite(parsedMinDeposit) ||
+      !Number.isFinite(parsedOfferTimeout) ||
+      !Number.isFinite(parsedMaxRejects) ||
+      !Number.isFinite(parsedCooldownMin)
     ) {
       setFeedback({
         type: "error",
-        text: "Seluruh kolom tarif dan komisi wajib diisi angka yang valid.",
+        text: "Seluruh kolom tarif, komisi, dan aturan antrean driver wajib diisi angka yang valid.",
+      });
+      return;
+    }
+
+    if (parsedOfferTimeout < 10 || parsedOfferTimeout > 120) {
+      setFeedback({
+        type: "error",
+        text: "Timer tawaran order harus berada di antara 10 sampai 120 detik.",
+      });
+      return;
+    }
+
+    if (parsedMaxRejects < 1 || parsedMaxRejects > 10) {
+      setFeedback({
+        type: "error",
+        text: "Batas tolak berturut-turut harus berada di antara 1 sampai 10 kali.",
+      });
+      return;
+    }
+
+    if (parsedCooldownMin < 1 || parsedCooldownMin > 180) {
+      setFeedback({
+        type: "error",
+        text: "Durasi cooldown driver harus berada di antara 1 sampai 180 menit.",
       });
       return;
     }
@@ -180,6 +219,9 @@ export default function AdminSettingsPage() {
         service_food_active: foodEnabled,
         service_ride_active: rideEnabled,
         require_online_driver: requireOnlineDriver,
+        offer_timeout_seconds: Math.round(parsedOfferTimeout),
+        max_consecutive_rejects: Math.round(parsedMaxRejects),
+        reject_cooldown_minutes: Math.round(parsedCooldownMin),
       });
       setFeedback({
         type: "success",
@@ -597,6 +639,60 @@ export default function AdminSettingsPage() {
                   className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
                 />
               </label>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 p-4 flex flex-col gap-3">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">
+                  Antrean Order &amp; Sanksi Penolakan Driver
+                </p>
+                <p className="text-xs text-slate-500">
+                  Order ditawarkan 1 per 1 secara bergiliran. Jika driver
+                  menolak berturut-turut atau menolak saat menjadi satu-satunya
+                  driver aktif, status otomatis diubah ke Offline (cooldown).
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Timer Tawaran (detik)
+                  </span>
+                  <input
+                    type="number"
+                    min={10}
+                    max={120}
+                    value={offerTimeoutSec}
+                    onChange={(e) => setOfferTimeoutSec(e.target.value)}
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Batas Tolak Beruntun
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={maxConsecutiveRejects}
+                    onChange={(e) => setMaxConsecutiveRejects(e.target.value)}
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Cooldown Offline (mnt)
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={180}
+                    value={rejectCooldownMin}
+                    onChange={(e) => setRejectCooldownMin(e.target.value)}
+                    className="rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums"
+                  />
+                </label>
+              </div>
             </div>
 
             <button

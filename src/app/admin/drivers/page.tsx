@@ -16,9 +16,11 @@ import {
   Wand2,
   Copy,
   Check,
+  Clock,
 } from "lucide-react";
 import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
 import {
+  clearDriverCooldown,
   createDriverManual,
   createMerchantOwnerAccount,
   getAdminDrivers,
@@ -83,7 +85,29 @@ export default function AdminDriversPage() {
   const [modalError, setModalError] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [clearingCooldownId, setClearingCooldownId] = useState<string | null>(
+    null
+  );
   const inspectRequestRef = useRef(0);
+
+  const todayIsoDate = new Date().toISOString().slice(0, 10);
+
+  const handleClearCooldown = async (driverId: string) => {
+    setClearingCooldownId(driverId);
+    setErrorMsg(null);
+    try {
+      await clearDriverCooldown(driverId);
+      await loadData();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Gagal mencabut masa jeda driver."
+      );
+    } finally {
+      setClearingCooldownId(null);
+    }
+  };
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -550,10 +574,29 @@ export default function AdminDriversPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {filtered.map((d) => (
+              {filtered.map((d) => {
+                const inCooldown =
+                  Boolean(d.cooldown_until) &&
+                  new Date(d.cooldown_until!).getTime() > Date.now();
+                const todayRejects =
+                  d.daily_reject_date === todayIsoDate
+                    ? Number(d.daily_reject_count ?? 0)
+                    : 0;
+                return (
                 <tr key={d.id} className="hover:bg-slate-50/70">
                   <td className="py-4 pl-6 pr-3 font-semibold text-slate-900">
-                    {d.profiles?.full_name || "Tanpa Nama"}
+                    <div>{d.profiles?.full_name || "Tanpa Nama"}</div>
+                    {todayRejects > 0 ? (
+                      <span
+                        className={`inline-flex items-center mt-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          todayRejects >= 5
+                            ? "bg-rose-100 text-rose-700"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        Tolak hari ini: {todayRejects}x
+                      </span>
+                    ) : null}
                   </td>
                   <td className="py-4 px-3 text-slate-600 tabular-nums">
                     {d.profiles?.phone || "-"}
@@ -586,6 +629,16 @@ export default function AdminDriversPage() {
                           ? "Ditolak"
                           : "Suspended"}
                       </span>
+                      {inCooldown ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 text-rose-700 px-2 py-0.5 text-[10px] font-semibold mt-0.5">
+                          <Clock className="w-3 h-3" />
+                          Cooldown s/d{" "}
+                          {new Date(d.cooldown_until!).toLocaleTimeString(
+                            "id-ID",
+                            { hour: "2-digit", minute: "2-digit" }
+                          )}
+                        </span>
+                      ) : null}
                       {d.status === "active" && d.verified_at ? (
                         <span className="text-[11px] text-slate-400 pl-1">
                           Verifikasi:{" "}
@@ -599,23 +652,38 @@ export default function AdminDriversPage() {
                     </div>
                   </td>
                   <td className="py-4 pl-3 pr-6 text-right">
-                    <button
-                      type="button"
-                      onClick={() => openInspector(d)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
-                        d.status === "pending"
-                          ? "bg-slate-900 text-white hover:bg-slate-800"
-                          : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                      }`}
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      {d.status === "pending"
-                        ? "Periksa Dokumen"
-                        : "Lihat Detail"}
-                    </button>
+                    <div className="inline-flex items-center gap-1.5">
+                      {inCooldown ? (
+                        <button
+                          type="button"
+                          disabled={clearingCooldownId === d.id}
+                          onClick={() => handleClearCooldown(d.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                        >
+                          {clearingCooldownId === d.id
+                            ? "Mencabut..."
+                            : "Cabut Jeda"}
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => openInspector(d)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                          d.status === "pending"
+                            ? "bg-slate-900 text-white hover:bg-slate-800"
+                            : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                        }`}
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        {d.status === "pending"
+                          ? "Periksa Dokumen"
+                          : "Lihat Detail"}
+                      </button>
+                    </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

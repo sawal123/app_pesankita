@@ -561,6 +561,13 @@ export async function getSignedDriverDocUrl(path: string | null) {
   return data?.signedUrl ?? null;
 }
 
+export async function clearDriverCooldown(driverId: string): Promise<void> {
+  const { error } = await supabase.rpc("admin_clear_driver_cooldown", {
+    p_driver_id: driverId,
+  });
+  if (error) throw error;
+}
+
 // ============================================================================
 // ORDERS & DASHBOARD SUMMARY
 // ============================================================================

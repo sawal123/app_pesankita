@@ -384,6 +384,56 @@ export async function requestDriverTopup(
   return data as DriverTopupRequest;
 }
 
+export interface MidtransTopupResponse {
+  request_id: string | null;
+  order_id: string;
+  token: string | null;
+  redirect_url: string;
+  amount: number;
+  fee_amount: number;
+  total_payable: number;
+  is_production: boolean;
+}
+
+export async function createMidtransDriverTopup(input: {
+  amount: number;
+  paymentMethodId: string;
+  note?: string;
+  finishUrl?: string;
+}): Promise<MidtransTopupResponse> {
+  const { data, error } = await supabase.functions.invoke(
+    "midtrans-create-topup",
+    {
+      body: {
+        amount: input.amount,
+        payment_method_id: input.paymentMethodId,
+        note: input.note?.trim() || undefined,
+        finish_url: input.finishUrl,
+      },
+    }
+  );
+
+  if (error) {
+    let message = error.message || "Gagal membuat pembayaran Midtrans.";
+    const ctx = (error as { context?: Response }).context;
+    if (ctx && typeof ctx.json === "function") {
+      try {
+        const body = (await ctx.json()) as { error?: string };
+        if (body?.error) message = body.error;
+      } catch {
+        // abaikan
+      }
+    }
+    throw new Error(message);
+  }
+
+  const res = data as (MidtransTopupResponse & { error?: string }) | null;
+  if (!res?.redirect_url) {
+    throw new Error(res?.error || "URL pembayaran Midtrans tidak tersedia.");
+  }
+  return res;
+}
+
 export async function withdrawDriverBalance(
   amount: number,
   description?: string

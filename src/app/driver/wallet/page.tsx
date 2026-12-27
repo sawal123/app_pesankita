@@ -1,13 +1,16 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { ArrowUpRight, ArrowDownLeft, Wallet, Loader2, X } from "lucide-react";
+import { ArrowUpRight, ArrowDownLeft, Wallet, Loader2, X, ExternalLink } from "lucide-react";
+import { Capacitor } from "@capacitor/core";
+import { Browser } from "@capacitor/browser";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { DriverStateGate } from "@/components/driver/DriverStateGate";
 import { useDriverContext } from "@/lib/store/use-driver-context";
 import {
   calculatePaymentMethodFee,
+  createMidtransDriverTopup,
   getActivePaymentMethods,
   getDriverTopupRequests,
   getDriverWalletLogs,
@@ -136,6 +139,34 @@ export default function DriverWalletPage() {
     setInfoMsg(null);
     try {
       if (modalType === "topup") {
+        // Jika metode menggunakan Midtrans -> panggil Edge Function Snap & buka halaman pembayaran
+        if (selectedMethod?.provider === "midtrans") {
+          const finishUrl =
+            typeof window !== "undefined" &&
+            window.location.origin.startsWith("http")
+              ? `${window.location.origin}/driver/wallet`
+              : undefined;
+
+          const snap = await createMidtransDriverTopup({
+            amount,
+            paymentMethodId: selectedMethod.id,
+            note: noteInput.trim() || undefined,
+            finishUrl,
+          });
+
+          setModalType(null);
+          setNoteInput("");
+          setInfoMsg(
+            `Transaksi Midtrans (${snap.order_id}) dibuat. Selesaikan pembayaran ${formatIDR(
+              snap.total_payable
+            )} agar saldo bertambah otomatis.`
+          );
+
+          await openPaymentUrl(snap.redirect_url);
+          await loadLogs(true);
+          return;
+        }
+
         const autoNote = [
           selectedMethod ? selectedMethod.name : null,
           noteInput.trim() || null,
@@ -150,10 +181,10 @@ export default function DriverWalletPage() {
         );
         setInfoMsg(
           selectedMethod
-            ? `Pengajuan top-up via ${selectedMethod.name} (${formatIDR(
+            ? `Top-up via ${selectedMethod.name} (${formatIDR(
                 totalPayable
-              )}) terkirim.`
-            : "Pengajuan top-up terkirim. Saldo bertambah setelah admin memverifikasi transfer."
+              )}) berhasil dicatat. Menunggu verifikasi admin.`
+            : "Top-up berhasil dicatat. Saldo bertambah setelah admin memverifikasi transfer."
         );
         setModalType(null);
         setNoteInput("");
@@ -176,6 +207,18 @@ export default function DriverWalletPage() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const openPaymentUrl = async (url: string) => {
+    if (Capacitor.isNativePlatform()) {
+      const handle = await Browser.addListener("browserFinished", async () => {
+        handle.remove();
+        await Promise.all([reloadDriver(true), loadLogs(true)]);
+      });
+      await Browser.open({ url, presentationStyle: "popover" });
+      return;
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
   };
 
   if (ctxLoading || ctxError || !user || !driver) {
@@ -285,21 +328,33 @@ export default function DriverWalletPage() {
                     {req.note ? ` · ${req.note}` : ""}
                   </p>
                 </div>
-                <span
-                  className={`rounded-full px-2.5 py-1 font-label text-label-sm shrink-0 ${
-                    req.status === "pending"
-                      ? "bg-brand-gold/25 text-light-on-surface"
+                <div className="flex items-center gap-2 shrink-0">
+                  {req.status === "pending" && req.payment_url ? (
+                    <button
+                      type="button"
+                      onClick={() => openPaymentUrl(req.payment_url!)}
+                      className="inline-flex items-center gap-1 rounded-full bg-ink text-brand-gold px-2.5 py-1 font-label text-label-sm cursor-pointer"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      Bayar
+                    </button>
+                  ) : null}
+                  <span
+                    className={`rounded-full px-2.5 py-1 font-label text-label-sm shrink-0 ${
+                      req.status === "pending"
+                        ? "bg-brand-gold/25 text-light-on-surface"
+                        : req.status === "approved"
+                        ? "bg-success/15 text-success"
+                        : "bg-light-error-container text-light-on-error-container"
+                    }`}
+                  >
+                    {req.status === "pending"
+                      ? "Menunggu"
                       : req.status === "approved"
-                      ? "bg-success/15 text-success"
-                      : "bg-light-error-container text-light-on-error-container"
-                  }`}
-                >
-                  {req.status === "pending"
-                    ? "Menunggu"
-                    : req.status === "approved"
-                    ? "Disetujui"
-                    : "Ditolak"}
-                </span>
+                      ? "Disetujui"
+                      : "Ditolak"}
+                  </span>
+                </div>
               </div>
             ))}
           </section>

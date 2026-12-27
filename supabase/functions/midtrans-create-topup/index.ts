@@ -214,7 +214,12 @@ Deno.serve(async (req: Request) => {
     };
 
     if (method.midtrans_payment_type) {
-      snapBody.enabled_payments = [method.midtrans_payment_type];
+      // Di Midtrans Snap API, kode untuk QRIS adalah "other_qris" (bukan "qris")
+      const snapPaymentType =
+        method.midtrans_payment_type === "qris"
+          ? "other_qris"
+          : method.midtrans_payment_type;
+      snapBody.enabled_payments = [snapPaymentType];
     }
     if (finishUrl && /^https?:\/\//i.test(finishUrl)) {
       snapBody.callbacks = { finish: finishUrl };

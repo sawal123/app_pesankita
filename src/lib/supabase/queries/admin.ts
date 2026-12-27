@@ -4,6 +4,7 @@ import type {
   Driver,
   DriverStatus,
   DriverTopupRequest,
+  DriverWithdrawRequest,
   HeroSlide,
   Merchant,
   MerchantBranch,
@@ -168,6 +169,48 @@ export async function createAdminManualTopup(input: {
 
   if (error) {
     throw new Error(error.message || "Gagal menambahkan saldo driver.");
+  }
+  return Number(data ?? 0);
+}
+
+export interface AdminWithdrawRow extends DriverWithdrawRequest {
+  drivers: {
+    id: string;
+    plate_number: string;
+    profiles: { full_name: string; phone: string | null } | null;
+  } | null;
+}
+
+export async function getAdminAllWithdrawRequests(): Promise<
+  AdminWithdrawRow[]
+> {
+  const { data, error } = await supabase
+    .from("driver_withdraw_requests")
+    .select(
+      `
+      *,
+      drivers(id, plate_number, profiles(full_name, phone))
+    `
+    )
+    .order("created_at", { ascending: false });
+
+  if (error) throw error;
+  return (data ?? []) as AdminWithdrawRow[];
+}
+
+export async function reviewDriverWithdraw(
+  requestId: string,
+  approve: boolean,
+  note?: string
+): Promise<number> {
+  const { data, error } = await supabase.rpc("review_driver_withdraw", {
+    p_request_id: requestId,
+    p_approve: approve,
+    p_review_note: note ?? null,
+  });
+
+  if (error) {
+    throw new Error(error.message || "Gagal memproses penarikan saldo.");
   }
   return Number(data ?? 0);
 }

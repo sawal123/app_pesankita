@@ -191,6 +191,23 @@ export interface DriverTopupRequest {
   created_at: string;
 }
 
+export type WithdrawRequestStatus = "pending" | "approved" | "rejected";
+
+export interface DriverWithdrawRequest {
+  id: string;
+  driver_id: string;
+  amount: number;
+  payout_method: string;
+  account_number: string;
+  account_holder: string;
+  note: string | null;
+  status: WithdrawRequestStatus;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  created_at: string;
+}
+
 export type PaymentProvider = "midtrans" | "manual";
 export type PaymentFeeType = "percent" | "fixed";
 

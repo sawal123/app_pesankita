@@ -17,6 +17,7 @@ import {
   Phone,
 } from "lucide-react";
 import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { useAuth } from "@/lib/store/auth-context";
 import {
   getAdminUsers,
@@ -70,6 +71,7 @@ export default function AdminUsersPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
+  const [blockTarget, setBlockTarget] = useState<AdminUserRow | null>(null);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -135,20 +137,19 @@ export default function AdminUsersPage() {
     });
   }, [users, query, roleFilter]);
 
-  const handleToggleBlock = async (target: AdminUserRow) => {
-    const nextBlocked = !target.is_blocked;
-    const label = target.full_name || target.email || "pengguna ini";
-    const ok = window.confirm(
-      nextBlocked
-        ? `Blokir akun "${label}"? Pengguna tidak akan bisa mengakses layanan sampai dibuka kembali.`
-        : `Aktifkan kembali akun "${label}"?`
-    );
-    if (!ok) return;
+  const handleToggleBlock = (target: AdminUserRow) => {
+    setBlockTarget(target);
+  };
 
-    setBusyId(target.id);
+  const executeToggleBlock = async () => {
+    if (!blockTarget) return;
+    const nextBlocked = !blockTarget.is_blocked;
+
+    setBusyId(blockTarget.id);
     setErrorMsg(null);
     try {
-      await toggleAdminUserBlock(target.id, nextBlocked);
+      await toggleAdminUserBlock(blockTarget.id, nextBlocked);
+      setBlockTarget(null);
       await loadUsers();
     } catch (err) {
       setErrorMsg(
@@ -156,6 +157,7 @@ export default function AdminUsersPage() {
           ? err.message
           : "Gagal mengubah status blokir pengguna."
       );
+      setBlockTarget(null);
     } finally {
       setBusyId(null);
     }
@@ -479,6 +481,33 @@ export default function AdminUsersPage() {
           </span>
         </div>
       </section>
+
+      <ConfirmModal
+        open={Boolean(blockTarget)}
+        title={
+          blockTarget?.is_blocked
+            ? "Aktifkan Kembali Pengguna?"
+            : "Blokir Akun Pengguna?"
+        }
+        description={
+          blockTarget
+            ? blockTarget.is_blocked
+              ? `Aktifkan kembali akun "${
+                  blockTarget.full_name || blockTarget.email || "pengguna ini"
+                }" agar dapat menggunakan aplikasi kembali?`
+              : `Blokir akun "${
+                  blockTarget.full_name || blockTarget.email || "pengguna ini"
+                }"? Pengguna tidak akan bisa mengakses layanan sampai diaktifkan kembali.`
+            : ""
+        }
+        confirmLabel={
+          blockTarget?.is_blocked ? "Ya, Aktifkan" : "Ya, Blokir Akun"
+        }
+        tone={blockTarget?.is_blocked ? "success" : "danger"}
+        loading={Boolean(blockTarget && busyId === blockTarget.id)}
+        onConfirm={executeToggleBlock}
+        onCancel={() => setBlockTarget(null)}
+      />
     </AdminLayout>
   );
 }

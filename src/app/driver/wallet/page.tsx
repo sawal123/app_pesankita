@@ -14,18 +14,34 @@ import {
   getActivePaymentMethods,
   getDriverTopupRequests,
   getDriverWalletLogs,
+  getDriverWithdrawRequests,
   requestDriverTopup,
-  withdrawDriverBalance,
+  requestDriverWithdraw,
 } from "@/lib/supabase/queries/driver";
 import { getPublicPlatformSettings } from "@/lib/supabase/queries/customer";
 import { formatIDR } from "@/lib/utils/format";
 import type {
   DriverTopupRequest,
   DriverWalletLog,
+  DriverWithdrawRequest,
   PaymentMethodMaster,
 } from "@/types/database";
 
 const PRESETS = [50000, 100000, 200000];
+const PAYOUT_METHODS = [
+  "Bank BCA",
+  "Bank BRI",
+  "Bank BNI",
+  "Bank Mandiri",
+  "Bank BSI",
+  "SeaBank",
+  "GoPay",
+  "DANA",
+  "OVO",
+  "ShopeePay",
+  "Lainnya",
+];
+const PAYOUT_STORAGE_KEY = "kitapesan_driver_payout_account";
 
 export default function DriverWalletPage() {
   const {
@@ -39,6 +55,9 @@ export default function DriverWalletPage() {
 
   const [logs, setLogs] = useState<DriverWalletLog[]>([]);
   const [topupRequests, setTopupRequests] = useState<DriverTopupRequest[]>([]);
+  const [withdrawRequests, setWithdrawRequests] = useState<
+    DriverWithdrawRequest[]
+  >([]);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodMaster[]>(
     []
   );
@@ -51,7 +70,33 @@ export default function DriverWalletPage() {
   const [modalType, setModalType] = useState<"topup" | "withdraw" | null>(null);
   const [amountInput, setAmountInput] = useState("50000");
   const [noteInput, setNoteInput] = useState("");
+  const [payoutMethod, setPayoutMethod] = useState(PAYOUT_METHODS[0]);
+  const [customPayoutMethod, setCustomPayoutMethod] = useState("");
+  const [accountNumber, setAccountNumber] = useState("");
+  const [accountHolder, setAccountHolder] = useState("");
+  const [confirmAccountChecked, setConfirmAccountChecked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(PAYOUT_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as {
+          payoutMethod?: string;
+          customPayoutMethod?: string;
+          accountNumber?: string;
+          accountHolder?: string;
+        };
+        if (parsed.payoutMethod) setPayoutMethod(parsed.payoutMethod);
+        if (parsed.customPayoutMethod)
+          setCustomPayoutMethod(parsed.customPayoutMethod);
+        if (parsed.accountNumber) setAccountNumber(parsed.accountNumber);
+        if (parsed.accountHolder) setAccountHolder(parsed.accountHolder);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const loadLogs = useCallback(
     async (silent = false) => {
@@ -59,14 +104,17 @@ export default function DriverWalletPage() {
       if (!silent) setLoadingLogs(true);
       setErrorMsg(null);
       try {
-        const [logData, requestData, settings, methods] = await Promise.all([
-          getDriverWalletLogs(driver.id),
-          getDriverTopupRequests(driver.id),
-          getPublicPlatformSettings(),
-          getActivePaymentMethods(),
-        ]);
+        const [logData, requestData, withdrawData, settings, methods] =
+          await Promise.all([
+            getDriverWalletLogs(driver.id),
+            getDriverTopupRequests(driver.id),
+            getDriverWithdrawRequests(driver.id),
+            getPublicPlatformSettings(),
+            getActivePaymentMethods(),
+          ]);
         setLogs(logData);
         setTopupRequests(requestData);
+        setWithdrawRequests(withdrawData);
         setMinDeposit(Number(settings.driver_min_deposit ?? 0));
         setPaymentMethods(methods);
         if (methods.length > 0) {
@@ -192,14 +240,58 @@ export default function DriverWalletPage() {
         return;
       }
 
-      const newBalance = await withdrawDriverBalance(
+      const resolvedPayoutMethod =
+        payoutMethod === "Lainnya" ? customPayoutMethod.trim() : payoutMethod;
+      if (!resolvedPayoutMethod) {
+        setErrorMsg("Pilih atau isi nama Bank / E-Wallet tujuan.");
+        return;
+      }
+      if (!accountNumber.trim()) {
+        setErrorMsg("Nomor rekening atau nomor HP e-wallet wajib diisi.");
+        return;
+      }
+      if (!accountHolder.trim()) {
+        setErrorMsg("Nama pemilik rekening / e-wallet wajib diisi.");
+        return;
+      }
+      if (!confirmAccountChecked) {
+        setErrorMsg(
+          "Centang konfirmasi untuk memastikan nomor rekening / e-wallet sudah benar."
+        );
+        return;
+      }
+
+      await requestDriverWithdraw({
         amount,
-        noteInput.trim() || undefined
+        payoutMethod: resolvedPayoutMethod,
+        accountNumber: accountNumber.trim(),
+        accountHolder: accountHolder.trim(),
+        note: noteInput.trim() || undefined,
+      });
+
+      try {
+        window.localStorage.setItem(
+          PAYOUT_STORAGE_KEY,
+          JSON.stringify({
+            payoutMethod,
+            customPayoutMethod,
+            accountNumber: accountNumber.trim(),
+            accountHolder: accountHolder.trim(),
+          })
+        );
+      } catch {
+        // ignore
+      }
+
+      setInfoMsg(
+        `Pengajuan tarik dana ${formatIDR(
+          amount
+        )} ke ${resolvedPayoutMethod} (${accountNumber.trim()}) terkirim. Saldo akan berkurang setelah Admin menyelesaikan transfer.`
       );
-      setDriver({ ...driver, wallet_balance: newBalance });
       setModalType(null);
       setNoteInput("");
-      await loadLogs();
+      setConfirmAccountChecked(false);
+      await loadLogs(true);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Transaksi dompet gagal diproses."
@@ -295,6 +387,7 @@ export default function DriverWalletPage() {
               type="button"
               onClick={() => {
                 setAmountInput("50000");
+                setConfirmAccountChecked(false);
                 setModalType("withdraw");
               }}
               className="rounded-full bg-dark-surface-container-high text-on-ink py-2.5 font-label text-label-md cursor-pointer"
@@ -307,9 +400,11 @@ export default function DriverWalletPage() {
         {topupRequests.length > 0 ? (
           <section className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-sm">
             <h2 className="font-headline text-title-md text-light-on-surface">
-              Pengajuan Top-Up
+              Riwayat Top-Up
             </h2>
-            {topupRequests.map((req) => (
+            {topupRequests.map((req) => {
+              const isMidtrans = Boolean(req.provider_order_id);
+              return (
               <div
                 key={req.id}
                 className="flex items-center justify-between gap-gutter-sm"
@@ -351,10 +446,62 @@ export default function DriverWalletPage() {
                     {req.status === "pending"
                       ? "Menunggu"
                       : req.status === "approved"
-                      ? "Disetujui"
+                      ? isMidtrans
+                        ? "Berhasil"
+                        : "Disetujui"
+                      : isMidtrans
+                      ? "Gagal"
                       : "Ditolak"}
                   </span>
                 </div>
+              </div>
+              );
+            })}
+          </section>
+        ) : null}
+
+        {withdrawRequests.length > 0 ? (
+          <section className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-sm">
+            <h2 className="font-headline text-title-md text-light-on-surface">
+              Riwayat Penarikan Saldo
+            </h2>
+            {withdrawRequests.map((req) => (
+              <div
+                key={req.id}
+                className="flex items-start justify-between gap-gutter-sm"
+              >
+                <div className="min-w-0">
+                  <p className="font-label text-label-md text-light-on-surface tabular-nums">
+                    {formatIDR(Number(req.amount))}
+                  </p>
+                  <p className="font-body text-body-sm text-light-on-surface-variant truncate">
+                    {req.payout_method} · {req.account_number} ({req.account_holder})
+                  </p>
+                  <p className="font-body text-[11px] text-light-on-surface-variant">
+                    {new Date(req.created_at).toLocaleString("id-ID", {
+                      day: "numeric",
+                      month: "short",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                    {req.review_note ? ` · ${req.review_note}` : ""}
+                  </p>
+                </div>
+                <span
+                  className={`rounded-full px-2.5 py-1 font-label text-label-sm shrink-0 ${
+                    req.status === "pending"
+                      ? "bg-brand-gold/25 text-light-on-surface"
+                      : req.status === "approved"
+                      ? "bg-success/15 text-success"
+                      : "bg-light-error-container text-light-on-error-container"
+                  }`}
+                >
+                  {req.status === "pending"
+                    ? "Menunggu Admin"
+                    : req.status === "approved"
+                    ? "Berhasil"
+                    : "Ditolak"}
+                </span>
               </div>
             ))}
           </section>
@@ -430,7 +577,7 @@ export default function DriverWalletPage() {
 
       {modalType ? (
         <div className="fixed inset-0 z-50 bg-ink/50 flex items-end sm:items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl bg-light-surface p-gutter-lg flex flex-col gap-gutter-md shadow-xl">
+          <div className="w-full max-w-md rounded-2xl bg-light-surface p-gutter-lg flex flex-col gap-gutter-md shadow-xl max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h2 className="font-headline text-headline-md text-light-on-surface">
                 {modalType === "topup" ? "Top Up Saldo" : "Tarik Dana"}
@@ -554,6 +701,70 @@ export default function DriverWalletPage() {
                 </div>
               ) : null}
 
+              {modalType === "withdraw" ? (
+                <div className="flex flex-col gap-gutter-sm rounded-xl bg-light-surface-container-low border border-light-outline-variant p-3">
+                  <p className="font-label text-label-sm text-light-on-surface">
+                    Rekening / E-Wallet Tujuan
+                  </p>
+                  <select
+                    value={payoutMethod}
+                    onChange={(e) => setPayoutMethod(e.target.value)}
+                    className="rounded-xl bg-light-surface border border-light-outline-variant px-3 py-2.5 font-body text-body-sm focus:border-ink focus:outline-none"
+                  >
+                    {PAYOUT_METHODS.map((pm) => (
+                      <option key={pm} value={pm}>
+                        {pm}
+                      </option>
+                    ))}
+                  </select>
+
+                  {payoutMethod === "Lainnya" ? (
+                    <input
+                      type="text"
+                      required
+                      value={customPayoutMethod}
+                      onChange={(e) => setCustomPayoutMethod(e.target.value)}
+                      placeholder="Nama Bank / E-Wallet (mis. Bank Jago)"
+                      className="rounded-xl bg-light-surface border border-light-outline-variant px-3 py-2.5 font-body text-body-sm focus:border-ink focus:outline-none"
+                    />
+                  ) : null}
+
+                  <input
+                    type="text"
+                    required
+                    value={accountNumber}
+                    onChange={(e) => setAccountNumber(e.target.value)}
+                    placeholder="Nomor Rekening / No. HP E-Wallet"
+                    className="rounded-xl bg-light-surface border border-light-outline-variant px-3 py-2.5 font-mono text-body-sm focus:border-ink focus:outline-none"
+                  />
+
+                  <input
+                    type="text"
+                    required
+                    value={accountHolder}
+                    onChange={(e) => setAccountHolder(e.target.value)}
+                    placeholder="Nama Pemilik Rekening / E-Wallet"
+                    className="rounded-xl bg-light-surface border border-light-outline-variant px-3 py-2.5 font-body text-body-sm focus:border-ink focus:outline-none"
+                  />
+
+                  <label className="flex items-start gap-2 pt-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={confirmAccountChecked}
+                      onChange={(e) =>
+                        setConfirmAccountChecked(e.target.checked)
+                      }
+                      className="mt-0.5 w-4 h-4 accent-ink shrink-0"
+                    />
+                    <span className="font-body text-[11px] text-light-on-surface leading-snug">
+                      Saya sudah memastikan <strong>nomor rekening / e-wallet</strong>{" "}
+                      dan <strong>nama pemilik</strong> di atas sudah benar.
+                      Saldo baru dipotong setelah Admin menyelesaikan transfer.
+                    </span>
+                  </label>
+                </div>
+              ) : null}
+
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-sm text-light-on-surface">
                   Catatan (Opsional)
@@ -565,7 +776,7 @@ export default function DriverWalletPage() {
                   placeholder={
                     modalType === "topup"
                       ? "Contoh: Transfer BCA"
-                      : "Contoh: Rekening Mandiri"
+                      : "Contoh: Tarik saldo mingguan"
                   }
                   className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-3 py-2.5 font-body text-body-md focus:border-ink focus:outline-none"
                 />
@@ -573,8 +784,11 @@ export default function DriverWalletPage() {
 
               <button
                 type="submit"
-                disabled={submitting}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-brand-gold text-on-brand-gold py-3 font-label text-label-md cursor-pointer disabled:opacity-60"
+                disabled={
+                  submitting ||
+                  (modalType === "withdraw" && !confirmAccountChecked)
+                }
+                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-brand-gold text-on-brand-gold py-3 font-label text-label-md cursor-pointer disabled:opacity-50"
               >
                 {submitting ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -583,7 +797,7 @@ export default function DriverWalletPage() {
                   ? "Memproses..."
                   : modalType === "topup"
                   ? "Top Up"
-                  : "Konfirmasi Penarikan"}
+                  : "Ajukan Penarikan Saldo"}
               </button>
             </form>
           </div>

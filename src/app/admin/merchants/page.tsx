@@ -22,6 +22,7 @@ import {
   Camera,
 } from "lucide-react";
 import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { useAuth } from "@/lib/store/auth-context";
 import {
   createBranch,
@@ -121,6 +122,11 @@ export default function AdminMerchantsPage() {
   // Add Branch Modal
   const [branchTarget, setBranchTarget] =
     useState<MerchantWithBranches | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<{
+    kind: "branch" | "merchant";
+    id: string;
+    name: string;
+  } | null>(null);
 
   const resetFormFields = useCallback(
     (defaultBranchName: string) => {
@@ -396,24 +402,8 @@ export default function AdminMerchantsPage() {
     }
   };
 
-  const handleDeleteBranch = async (branchId: string, branchName: string) => {
-    if (!window.confirm(`Hapus cabang "${branchName}"?`)) return;
-    setBusyId(branchId);
-    setErrorMsg(null);
-    try {
-      await deleteBranch(branchId);
-      await loadData();
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "Gagal menghapus cabang.";
-      setErrorMsg(
-        msg.includes("foreign key") || msg.includes("orders")
-          ? `Cabang "${branchName}" tidak dapat dihapus karena sudah memiliki riwayat pesanan. Nonaktifkan warung atau tutup cabang sebagai gantinya.`
-          : msg
-      );
-    } finally {
-      setBusyId(null);
-    }
+  const handleDeleteBranch = (branchId: string, branchName: string) => {
+    setConfirmDelete({ kind: "branch", id: branchId, name: branchName });
   };
 
   const handleToggleMerchantActive = async (
@@ -434,30 +424,38 @@ export default function AdminMerchantsPage() {
     }
   };
 
-  const handleDeleteMerchant = async (
-    merchantId: string,
-    merchantName: string
-  ) => {
-    if (
-      !window.confirm(
-        `Hapus warung "${merchantName}" beserta seluruh cabang dan menunya?`
-      )
-    ) {
-      return;
-    }
-    setBusyId(merchantId);
+  const handleDeleteMerchant = (merchantId: string, merchantName: string) => {
+    setConfirmDelete({ kind: "merchant", id: merchantId, name: merchantName });
+  };
+
+  const executeConfirmDelete = async () => {
+    if (!confirmDelete) return;
+    const { kind, id, name } = confirmDelete;
+    setBusyId(id);
     setErrorMsg(null);
     try {
-      await deleteMerchant(merchantId);
+      if (kind === "branch") {
+        await deleteBranch(id);
+      } else {
+        await deleteMerchant(id);
+      }
+      setConfirmDelete(null);
       await loadData();
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : "Gagal menghapus warung.";
+        err instanceof Error
+          ? err.message
+          : kind === "branch"
+            ? "Gagal menghapus cabang."
+            : "Gagal menghapus warung.";
       setErrorMsg(
         msg.includes("foreign key") || msg.includes("orders")
-          ? `Warung "${merchantName}" tidak dapat dihapus karena cabangnya sudah memiliki riwayat pesanan. Gunakan tombol Nonaktifkan sebagai gantinya.`
+          ? kind === "branch"
+            ? `Cabang "${name}" tidak dapat dihapus karena sudah memiliki riwayat pesanan. Nonaktifkan warung atau tutup cabang sebagai gantinya.`
+            : `Warung "${name}" tidak dapat dihapus karena cabangnya sudah memiliki riwayat pesanan. Gunakan tombol Nonaktifkan sebagai gantinya.`
           : msg
       );
+      setConfirmDelete(null);
     } finally {
       setBusyId(null);
     }
@@ -1411,6 +1409,27 @@ export default function AdminMerchantsPage() {
           </form>
         </div>
       ) : null}
+
+      <ConfirmModal
+        open={Boolean(confirmDelete)}
+        title={
+          confirmDelete?.kind === "branch"
+            ? "Hapus Cabang Warung?"
+            : "Hapus Mitra Warung?"
+        }
+        description={
+          confirmDelete
+            ? confirmDelete.kind === "branch"
+              ? `Hapus cabang "${confirmDelete.name}"? Tindakan ini tidak dapat dibatalkan.`
+              : `Hapus warung "${confirmDelete.name}" beserta seluruh cabang dan menunya?`
+            : ""
+        }
+        confirmLabel="Ya, Hapus"
+        tone="danger"
+        loading={Boolean(confirmDelete && busyId === confirmDelete.id)}
+        onConfirm={executeConfirmDelete}
+        onCancel={() => setConfirmDelete(null)}
+      />
     </AdminLayout>
   );
 }

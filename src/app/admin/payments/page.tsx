@@ -14,6 +14,7 @@ import {
   Info,
 } from "lucide-react";
 import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
   createAdminPaymentMethod,
   deleteAdminPaymentMethod,
@@ -81,6 +82,9 @@ export default function AdminPaymentsPage() {
   const [isActive, setIsActive] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<PaymentMethodMaster | null>(
+    null
+  );
 
   const loadMethods = useCallback(async () => {
     setLoading(true);
@@ -238,17 +242,23 @@ export default function AdminPaymentsPage() {
     }
   };
 
-  const handleDelete = async (m: PaymentMethodMaster) => {
-    if (!window.confirm(`Hapus metode pembayaran "${m.name}"?`)) return;
-    setBusyId(m.id);
+  const handleDelete = (m: PaymentMethodMaster) => {
+    setDeleteTarget(m);
+  };
+
+  const executeDelete = async () => {
+    if (!deleteTarget) return;
+    setBusyId(deleteTarget.id);
     setErrorMsg(null);
     try {
-      await deleteAdminPaymentMethod(m.id);
+      await deleteAdminPaymentMethod(deleteTarget.id);
+      setDeleteTarget(null);
       await loadMethods();
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Gagal menghapus metode."
       );
+      setDeleteTarget(null);
     } finally {
       setBusyId(null);
     }
@@ -723,6 +733,21 @@ export default function AdminPaymentsPage() {
           </form>
         </div>
       ) : null}
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Hapus Metode Pembayaran?"
+        description={
+          deleteTarget
+            ? `Hapus metode "${deleteTarget.name}" dari master pembayaran? Transaksi lama tetap aman di riwayat.`
+            : ""
+        }
+        confirmLabel="Ya, Hapus"
+        tone="danger"
+        loading={Boolean(deleteTarget && busyId === deleteTarget.id)}
+        onConfirm={executeDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </AdminLayout>
   );
 }

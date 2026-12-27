@@ -11,6 +11,7 @@ import {
   Upload,
 } from "lucide-react";
 import { AdminLayout, useAdminReady } from "@/components/admin/AdminLayout";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
   createHeroSlide,
   deleteHeroSlide,
@@ -207,15 +208,23 @@ export default function AdminHeroSlidesPage() {
     }
   };
 
-  const handleDelete = async (slide: HeroSlide) => {
-    if (!window.confirm(`Hapus slide "${slide.name}"?`)) return;
-    setBusyId(slide.id);
+  const [deleteTarget, setDeleteTarget] = useState<HeroSlide | null>(null);
+
+  const handleDelete = (slide: HeroSlide) => {
+    setDeleteTarget(slide);
+  };
+
+  const executeDelete = async () => {
+    if (!deleteTarget) return;
+    setBusyId(deleteTarget.id);
     setErrorMsg(null);
     try {
-      await deleteHeroSlide(slide.id, slide.image_url);
+      await deleteHeroSlide(deleteTarget.id, deleteTarget.image_url);
+      setDeleteTarget(null);
       await load();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Gagal menghapus slide.");
+      setDeleteTarget(null);
     } finally {
       setBusyId(null);
     }
@@ -460,6 +469,21 @@ export default function AdminHeroSlidesPage() {
           )}
         </section>
       </div>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Hapus Slide Hero?"
+        description={
+          deleteTarget
+            ? `Hapus banner slide "${deleteTarget.name}" dari beranda aplikasi?`
+            : ""
+        }
+        confirmLabel="Ya, Hapus"
+        tone="danger"
+        loading={Boolean(deleteTarget && busyId === deleteTarget.id)}
+        onConfirm={executeDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </AdminLayout>
   );
 }

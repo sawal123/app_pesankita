@@ -4,6 +4,7 @@ import type {
   Driver,
   DriverTopupRequest,
   DriverWalletLog,
+  DriverWithdrawRequest,
   MerchantBranch,
   Order,
   OrderItem,
@@ -432,6 +433,41 @@ export async function createMidtransDriverTopup(input: {
     throw new Error(res?.error || "URL pembayaran Midtrans tidak tersedia.");
   }
   return res;
+}
+
+export async function getDriverWithdrawRequests(
+  driverId: string
+): Promise<DriverWithdrawRequest[]> {
+  const { data, error } = await supabase
+    .from("driver_withdraw_requests")
+    .select("*")
+    .eq("driver_id", driverId)
+    .order("created_at", { ascending: false })
+    .limit(10);
+
+  if (error) return [];
+  return (data ?? []) as DriverWithdrawRequest[];
+}
+
+export async function requestDriverWithdraw(input: {
+  amount: number;
+  payoutMethod: string;
+  accountNumber: string;
+  accountHolder: string;
+  note?: string;
+}): Promise<DriverWithdrawRequest> {
+  const { data, error } = await supabase.rpc("request_driver_withdraw", {
+    p_amount: input.amount,
+    p_payout_method: input.payoutMethod.trim(),
+    p_account_number: input.accountNumber.trim(),
+    p_account_holder: input.accountHolder.trim(),
+    p_note: input.note?.trim() || null,
+  });
+
+  if (error) {
+    throw new Error(error.message || "Gagal mengajukan penarikan saldo.");
+  }
+  return data as DriverWithdrawRequest;
 }
 
 export async function withdrawDriverBalance(

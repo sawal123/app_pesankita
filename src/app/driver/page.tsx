@@ -59,9 +59,54 @@ export default function DriverHomePage() {
   const [activeOrder, setActiveOrder] = useState<DriverOrderRow | null>(null);
   const [nearbyBranches, setNearbyBranches] = useState<NearbyBranchRow[]>([]);
   const [loadingData, setLoadingData] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const knownOrderIdsRef = useRef<Set<string> | null>(null);
+  const skippedIdsRef = useRef<Set<string>>(new Set());
+
+  const skippedStorageKey = driver
+    ? `kitapesan_driver_rejected_orders_${driver.id}`
+    : null;
+
+  useEffect(() => {
+    if (!skippedStorageKey) return;
+    try {
+      const raw = localStorage.getItem(skippedStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter(
+            (id): id is string => typeof id === "string"
+          );
+          setSkippedIds(valid);
+          skippedIdsRef.current = new Set(valid);
+        }
+      }
+    } catch {
+      // Ignore storage read error
+    }
+  }, [skippedStorageKey]);
+
+  const handleSkipOrder = useCallback(
+    (orderId: string) => {
+      stopOrderAlarm();
+      setSkippedIds((prev) => {
+        if (prev.includes(orderId)) return prev;
+        const next = [...prev, orderId].slice(-100);
+        skippedIdsRef.current = new Set(next);
+        if (skippedStorageKey) {
+          try {
+            localStorage.setItem(skippedStorageKey, JSON.stringify(next));
+          } catch {
+            // Ignore storage write error
+          }
+        }
+        return next;
+      });
+    },
+    [skippedStorageKey]
+  );
 
   const loadDashboardData = useCallback(async () => {
     if (!driver || driver.status !== "active") return;
@@ -78,11 +123,13 @@ export default function DriverHomePage() {
       setActiveOrder(active);
       setNearbyBranches(branches);
 
-      // Bunyikan dering alarm jika ada order baru masuk saat driver sedang online
+      // Bunyikan dering alarm jika ada order baru masuk (yang belum ditolak) saat driver online
       const incomingIds = new Set(avail.map((o) => o.id));
       if (knownOrderIdsRef.current !== null && driver.is_online && !active) {
         const hasNewOrder = avail.some(
-          (o) => !knownOrderIdsRef.current!.has(o.id)
+          (o) =>
+            !knownOrderIdsRef.current!.has(o.id) &&
+            !skippedIdsRef.current.has(o.id)
         );
         if (hasNewOrder) {
           playOrderAlarm();
@@ -97,6 +144,19 @@ export default function DriverHomePage() {
       setLoadingData(false);
     }
   }, [driver]);
+
+  const handleManualRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        loadDashboardData(),
+        new Promise((resolve) => setTimeout(resolve, 450)),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   useEffect(() => {
     if (!driver || driver.status !== "active") return;
@@ -383,10 +443,8 @@ export default function DriverHomePage() {
                     <button
                       type="button"
                       disabled={isClaiming}
-                      onClick={() =>
-                        setSkippedIds((prev) => [...prev, order.id])
-                      }
-                      className="inline-flex items-center justify-center rounded-full bg-dark-surface-container-high text-on-ink px-gutter-lg py-gutter-md font-label text-label-md cursor-pointer disabled:opacity-50"
+                      onClick={() => handleSkipOrder(order.id)}
+                      className="inline-flex items-center justify-center rounded-full bg-dark-surface-container-high text-on-ink px-gutter-lg py-gutter-md font-label text-label-md cursor-pointer active:scale-95 transition-transform disabled:opacity-50"
                     >
                       Lewati
                     </button>
@@ -421,14 +479,16 @@ export default function DriverHomePage() {
             {driver.is_online ? (
               <button
                 type="button"
-                onClick={() => {
-                  setSkippedIds([]);
-                  loadDashboardData();
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full bg-brand-gold text-on-brand-gold px-gutter-lg py-2 font-label text-label-sm mt-2 cursor-pointer"
+                disabled={refreshing}
+                onClick={handleManualRefresh}
+                className="inline-flex items-center gap-1.5 rounded-full bg-brand-gold text-on-brand-gold px-gutter-lg py-2 font-label text-label-sm mt-2 cursor-pointer active:scale-95 transition-all disabled:opacity-75"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                Muat Ulang Order
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`}
+                />
+                <span>
+                  {refreshing ? "Memuat ulang..." : "Muat Ulang Order"}
+                </span>
               </button>
             ) : null}
           </section>

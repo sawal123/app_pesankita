@@ -64,6 +64,9 @@ export default function DriverWalletPage() {
   const [selectedMethodId, setSelectedMethodId] = useState<string>("");
   const [minDeposit, setMinDeposit] = useState(0);
   const [loadingLogs, setLoadingLogs] = useState(true);
+  const [activeTab, setActiveTab] = useState<
+    "transactions" | "withdraw" | "topup"
+  >("transactions");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
@@ -236,6 +239,7 @@ export default function DriverWalletPage() {
         );
         setModalType(null);
         setNoteInput("");
+        setActiveTab("topup");
         await loadLogs();
         return;
       }
@@ -291,6 +295,7 @@ export default function DriverWalletPage() {
       setModalType(null);
       setNoteInput("");
       setConfirmAccountChecked(false);
+      setActiveTab("withdraw");
       await loadLogs(true);
     } catch (err) {
       setErrorMsg(
@@ -379,9 +384,10 @@ export default function DriverWalletPage() {
                 setAmountInput("50000");
                 setModalType("topup");
               }}
-              className="rounded-full bg-brand-gold text-on-brand-gold py-2.5 font-label text-label-md cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-brand-gold text-on-brand-gold py-2.5 font-label text-label-md cursor-pointer active:scale-95 transition-transform"
             >
-              Top-Up Saldo
+              <ArrowDownLeft className="w-4 h-4 shrink-0" />
+              <span>Top-Up Saldo</span>
             </button>
             <button
               type="button"
@@ -390,186 +396,274 @@ export default function DriverWalletPage() {
                 setConfirmAccountChecked(false);
                 setModalType("withdraw");
               }}
-              className="rounded-full bg-dark-surface-container-high text-on-ink py-2.5 font-label text-label-md cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-dark-surface-container-high text-on-ink py-2.5 font-label text-label-md cursor-pointer active:scale-95 transition-transform"
             >
-              Tarik Dana
+              <ArrowUpRight className="w-4 h-4 shrink-0" />
+              <span>Tarik Dana</span>
             </button>
           </div>
         </section>
 
-        {topupRequests.length > 0 ? (
-          <section className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-sm">
-            <h2 className="font-headline text-title-md text-light-on-surface">
-              Riwayat Top-Up
-            </h2>
-            {topupRequests.map((req) => {
-              const isMidtrans = Boolean(req.provider_order_id);
+        {/* Tab Riwayat: Transaksi, Penarikan Saldo, Top-Up */}
+        <section className="flex flex-col gap-gutter-md">
+          <div
+            role="tablist"
+            aria-label="Riwayat Dompet"
+            className="grid grid-cols-3 gap-1 rounded-xl bg-light-surface-container-low border border-light-outline-variant p-1"
+          >
+            {(
+              [
+                {
+                  key: "transactions",
+                  label: "Transaksi",
+                  badge: 0,
+                },
+                {
+                  key: "withdraw",
+                  label: "Penarikan",
+                  badge: withdrawRequests.filter((r) => r.status === "pending")
+                    .length,
+                },
+                {
+                  key: "topup",
+                  label: "Top-Up",
+                  badge: topupRequests.filter((r) => r.status === "pending")
+                    .length,
+                },
+              ] as const
+            ).map((tab) => {
+              const isActive = activeTab === tab.key;
               return (
-              <div
-                key={req.id}
-                className="flex items-center justify-between gap-gutter-sm"
-              >
-                <div className="min-w-0">
-                  <p className="font-label text-label-md text-light-on-surface tabular-nums">
-                    {formatIDR(Number(req.amount))}
-                  </p>
-                  <p className="font-body text-body-sm text-light-on-surface-variant">
-                    {new Date(req.created_at).toLocaleString("id-ID", {
-                      day: "numeric",
-                      month: "short",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                    {req.note ? ` · ${req.note}` : ""}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {req.status === "pending" && req.payment_url ? (
-                    <button
-                      type="button"
-                      onClick={() => openPaymentUrl(req.payment_url!)}
-                      className="inline-flex items-center gap-1 rounded-full bg-ink text-brand-gold px-2.5 py-1 font-label text-label-sm cursor-pointer"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      Bayar
-                    </button>
-                  ) : null}
-                  <span
-                    className={`rounded-full px-2.5 py-1 font-label text-label-sm shrink-0 ${
-                      req.status === "pending"
-                        ? "bg-brand-gold/25 text-light-on-surface"
-                        : req.status === "approved"
-                        ? "bg-success/15 text-success"
-                        : "bg-light-error-container text-light-on-error-container"
-                    }`}
-                  >
-                    {req.status === "pending"
-                      ? "Menunggu"
-                      : req.status === "approved"
-                      ? isMidtrans
-                        ? "Berhasil"
-                        : "Disetujui"
-                      : isMidtrans
-                      ? "Gagal"
-                      : "Ditolak"}
-                  </span>
-                </div>
-              </div>
-              );
-            })}
-          </section>
-        ) : null}
-
-        {withdrawRequests.length > 0 ? (
-          <section className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-sm">
-            <h2 className="font-headline text-title-md text-light-on-surface">
-              Riwayat Penarikan Saldo
-            </h2>
-            {withdrawRequests.map((req) => (
-              <div
-                key={req.id}
-                className="flex items-start justify-between gap-gutter-sm"
-              >
-                <div className="min-w-0">
-                  <p className="font-label text-label-md text-light-on-surface tabular-nums">
-                    {formatIDR(Number(req.amount))}
-                  </p>
-                  <p className="font-body text-body-sm text-light-on-surface-variant truncate">
-                    {req.payout_method} · {req.account_number} ({req.account_holder})
-                  </p>
-                  <p className="font-body text-[11px] text-light-on-surface-variant">
-                    {new Date(req.created_at).toLocaleString("id-ID", {
-                      day: "numeric",
-                      month: "short",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                    {req.review_note ? ` · ${req.review_note}` : ""}
-                  </p>
-                </div>
-                <span
-                  className={`rounded-full px-2.5 py-1 font-label text-label-sm shrink-0 ${
-                    req.status === "pending"
-                      ? "bg-brand-gold/25 text-light-on-surface"
-                      : req.status === "approved"
-                      ? "bg-success/15 text-success"
-                      : "bg-light-error-container text-light-on-error-container"
+                <button
+                  key={tab.key}
+                  role="tab"
+                  type="button"
+                  aria-selected={isActive}
+                  onClick={() => setActiveTab(tab.key)}
+                  className={`inline-flex items-center justify-center gap-1 rounded-lg py-2 px-2 font-label text-label-sm transition-colors cursor-pointer ${
+                    isActive
+                      ? "bg-ink text-brand-gold shadow-sm"
+                      : "text-light-on-surface-variant hover:text-light-on-surface"
                   }`}
                 >
-                  {req.status === "pending"
-                    ? "Menunggu Admin"
-                    : req.status === "approved"
-                    ? "Berhasil"
-                    : "Ditolak"}
-                </span>
-              </div>
-            ))}
-          </section>
-        ) : null}
+                  <span className="truncate">{tab.label}</span>
+                  {tab.badge > 0 ? (
+                    <span
+                      className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold ${
+                        isActive
+                          ? "bg-brand-gold text-on-brand-gold"
+                          : "bg-brand-gold/30 text-light-on-surface"
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
 
-        <section className="flex flex-col gap-gutter-md">
-          <h2 className="font-headline text-title-md text-light-on-surface">
-            Riwayat Transaksi
-          </h2>
-
-          {loadingLogs ? (
-            <div className="rounded-xl bg-light-surface-container-low p-gutter-xl flex items-center justify-center gap-2 text-light-on-surface-variant font-body text-body-sm">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Memuat riwayat transaksi...</span>
-            </div>
-          ) : logs.length === 0 ? (
-            <div className="rounded-xl bg-light-surface-container-low p-gutter-xl text-center font-body text-body-sm text-light-on-surface-variant">
-              Belum ada riwayat transaksi dompet.
-            </div>
-          ) : (
+          {activeTab === "transactions" ? (
             <div className="flex flex-col gap-gutter-sm">
-              {logs.map((log) => {
-                const isCredit = Number(log.amount) >= 0;
-                return (
-                  <div
-                    key={log.id}
-                    className="rounded-xl bg-light-surface-container-low p-gutter-md flex items-center justify-between gap-gutter-md"
-                  >
-                    <div className="flex items-center gap-gutter-sm min-w-0">
-                      <span
-                        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
-                          isCredit
-                            ? "bg-success/15 text-success"
-                            : "bg-light-error-container text-light-on-error-container"
-                        }`}
+              <h2 className="font-headline text-title-md text-light-on-surface">
+                Riwayat Transaksi
+              </h2>
+
+              {loadingLogs ? (
+                <div className="rounded-xl bg-light-surface-container-low p-gutter-xl flex items-center justify-center gap-2 text-light-on-surface-variant font-body text-body-sm">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Memuat riwayat transaksi...</span>
+                </div>
+              ) : logs.length === 0 ? (
+                <div className="rounded-xl bg-light-surface-container-low p-gutter-xl text-center font-body text-body-sm text-light-on-surface-variant">
+                  Belum ada riwayat transaksi dompet.
+                </div>
+              ) : (
+                <div className="flex flex-col gap-gutter-sm">
+                  {logs.map((log) => {
+                    const isCredit = Number(log.amount) >= 0;
+                    return (
+                      <div
+                        key={log.id}
+                        className="rounded-xl bg-light-surface-container-low p-gutter-md flex items-center justify-between gap-gutter-md"
                       >
-                        {isCredit ? (
-                          <ArrowDownLeft className="w-4 h-4" />
-                        ) : (
-                          <ArrowUpRight className="w-4 h-4" />
-                        )}
-                      </span>
+                        <div className="flex items-center gap-gutter-sm min-w-0">
+                          <span
+                            className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                              isCredit
+                                ? "bg-success/15 text-success"
+                                : "bg-light-error-container text-light-on-error-container"
+                            }`}
+                          >
+                            {isCredit ? (
+                              <ArrowDownLeft className="w-4 h-4" />
+                            ) : (
+                              <ArrowUpRight className="w-4 h-4" />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="font-label text-label-md text-light-on-surface truncate">
+                              {log.description || log.type}
+                            </p>
+                            <p className="font-body text-body-sm text-light-on-surface-variant">
+                              {new Date(log.created_at).toLocaleString("id-ID", {
+                                day: "numeric",
+                                month: "short",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          className={`font-label text-label-md tabular-nums shrink-0 ${
+                            isCredit ? "text-success" : "text-light-error"
+                          }`}
+                        >
+                          {isCredit
+                            ? `+${formatIDR(Number(log.amount))}`
+                            : formatIDR(Number(log.amount))}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : activeTab === "withdraw" ? (
+            <div className="flex flex-col gap-gutter-sm">
+              <h2 className="font-headline text-title-md text-light-on-surface">
+                Riwayat Penarikan Saldo
+              </h2>
+
+              {loadingLogs ? (
+                <div className="rounded-xl bg-light-surface-container-low p-gutter-xl flex items-center justify-center gap-2 text-light-on-surface-variant font-body text-body-sm">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Memuat riwayat penarikan...</span>
+                </div>
+              ) : withdrawRequests.length === 0 ? (
+                <div className="rounded-xl bg-light-surface-container-low p-gutter-xl text-center font-body text-body-sm text-light-on-surface-variant">
+                  Belum ada pengajuan penarikan saldo.
+                </div>
+              ) : (
+                <div className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+                  {withdrawRequests.map((req) => (
+                    <div
+                      key={req.id}
+                      className="flex items-start justify-between gap-gutter-sm"
+                    >
                       <div className="min-w-0">
-                        <p className="font-label text-label-md text-light-on-surface truncate">
-                          {log.description || log.type}
+                        <p className="font-label text-label-md text-light-on-surface tabular-nums">
+                          {formatIDR(Number(req.amount))}
                         </p>
-                        <p className="font-body text-body-sm text-light-on-surface-variant">
-                          {new Date(log.created_at).toLocaleString("id-ID", {
+                        <p className="font-body text-body-sm text-light-on-surface-variant truncate">
+                          {req.payout_method} · {req.account_number} (
+                          {req.account_holder})
+                        </p>
+                        <p className="font-body text-[11px] text-light-on-surface-variant">
+                          {new Date(req.created_at).toLocaleString("id-ID", {
                             day: "numeric",
                             month: "short",
                             hour: "2-digit",
                             minute: "2-digit",
                           })}
+                          {req.review_note ? ` · ${req.review_note}` : ""}
                         </p>
                       </div>
+                      <span
+                        className={`rounded-full px-2.5 py-1 font-label text-label-sm shrink-0 ${
+                          req.status === "pending"
+                            ? "bg-brand-gold/25 text-light-on-surface"
+                            : req.status === "approved"
+                            ? "bg-success/15 text-success"
+                            : "bg-light-error-container text-light-on-error-container"
+                        }`}
+                      >
+                        {req.status === "pending"
+                          ? "Menunggu Admin"
+                          : req.status === "approved"
+                          ? "Berhasil"
+                          : "Ditolak"}
+                      </span>
                     </div>
-                    <span
-                      className={`font-label text-label-md tabular-nums shrink-0 ${
-                        isCredit ? "text-success" : "text-light-error"
-                      }`}
-                    >
-                      {isCredit
-                        ? `+${formatIDR(Number(log.amount))}`
-                        : formatIDR(Number(log.amount))}
-                    </span>
-                  </div>
-                );
-              })}
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-gutter-sm">
+              <h2 className="font-headline text-title-md text-light-on-surface">
+                Riwayat Top-Up
+              </h2>
+
+              {loadingLogs ? (
+                <div className="rounded-xl bg-light-surface-container-low p-gutter-xl flex items-center justify-center gap-2 text-light-on-surface-variant font-body text-body-sm">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Memuat riwayat top-up...</span>
+                </div>
+              ) : topupRequests.length === 0 ? (
+                <div className="rounded-xl bg-light-surface-container-low p-gutter-xl text-center font-body text-body-sm text-light-on-surface-variant">
+                  Belum ada riwayat top-up saldo.
+                </div>
+              ) : (
+                <div className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+                  {topupRequests.map((req) => {
+                    const isMidtrans = Boolean(req.provider_order_id);
+                    return (
+                      <div
+                        key={req.id}
+                        className="flex items-center justify-between gap-gutter-sm"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-label text-label-md text-light-on-surface tabular-nums">
+                            {formatIDR(Number(req.amount))}
+                          </p>
+                          <p className="font-body text-body-sm text-light-on-surface-variant">
+                            {new Date(req.created_at).toLocaleString("id-ID", {
+                              day: "numeric",
+                              month: "short",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                            {req.note ? ` · ${req.note}` : ""}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {req.status === "pending" && req.payment_url ? (
+                            <button
+                              type="button"
+                              onClick={() => openPaymentUrl(req.payment_url!)}
+                              className="inline-flex items-center gap-1 rounded-full bg-ink text-brand-gold px-2.5 py-1 font-label text-label-sm cursor-pointer"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              Bayar
+                            </button>
+                          ) : null}
+                          <span
+                            className={`rounded-full px-2.5 py-1 font-label text-label-sm shrink-0 ${
+                              req.status === "pending"
+                                ? "bg-brand-gold/25 text-light-on-surface"
+                                : req.status === "approved"
+                                ? "bg-success/15 text-success"
+                                : "bg-light-error-container text-light-on-error-container"
+                            }`}
+                          >
+                            {req.status === "pending"
+                              ? "Menunggu"
+                              : req.status === "approved"
+                              ? isMidtrans
+                                ? "Berhasil"
+                                : "Disetujui"
+                              : isMidtrans
+                              ? "Gagal"
+                              : "Ditolak"}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </section>

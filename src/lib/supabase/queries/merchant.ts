@@ -30,6 +30,7 @@ export interface MerchantOrderRow extends Order {
   driver: {
     id: string;
     plate_number: string;
+    vehicle_brand?: string | null;
     profiles: { full_name: string; phone: string | null } | null;
   } | null;
 }
@@ -147,7 +148,7 @@ export async function getMerchantOrders(
       *,
       order_items(*),
       customer:profiles!orders_customer_id_fkey(full_name, phone),
-      driver:drivers(id, plate_number, profiles(full_name, phone))
+      driver:drivers(id, plate_number, vehicle_brand, profiles(full_name, phone))
     `
     )
     .eq("branch_id", branchId)
@@ -246,6 +247,32 @@ export async function getMenuById(menuId: string): Promise<Menu | null> {
 
   if (error) throw error;
   return (data as Menu | null) ?? null;
+}
+
+export async function getBranchMenuSoldCounts(
+  branchId: string
+): Promise<Record<string, number>> {
+  const { data, error } = await supabase
+    .from("orders")
+    .select("order_items(menu_id, quantity)")
+    .eq("branch_id", branchId)
+    .eq("status", "completed");
+
+  if (error) throw error;
+
+  const counts: Record<string, number> = {};
+  for (const order of data ?? []) {
+    const items =
+      (order as {
+        order_items?: { menu_id: string | null; quantity: number }[];
+      }).order_items ?? [];
+    for (const item of items) {
+      if (!item.menu_id) continue;
+      counts[item.menu_id] =
+        (counts[item.menu_id] ?? 0) + Number(item.quantity ?? 0);
+    }
+  }
+  return counts;
 }
 
 export async function createMenu(input: {

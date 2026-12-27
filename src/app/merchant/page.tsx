@@ -12,6 +12,10 @@ import {
   ClipboardList,
   RefreshCw,
   Settings,
+  User,
+  Bike,
+  MapPin,
+  MessageCircle,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
@@ -26,7 +30,7 @@ import {
   type MerchantOrderRow,
   type MerchantTodayStats,
 } from "@/lib/supabase/queries/merchant";
-import { formatIDR } from "@/lib/utils/format";
+import { createWhatsAppLink, formatIDR } from "@/lib/utils/format";
 
 type OrderTab = "aktif" | "pending" | "cooking" | "ready" | "riwayat";
 
@@ -239,25 +243,6 @@ export default function MerchantDashboardPage() {
         </div>
 
         <div className="flex items-center gap-gutter-sm shrink-0">
-          <button
-            type="button"
-            disabled={togglingOpen}
-            onClick={handleToggleOpen}
-            className={`inline-flex items-center gap-gutter-xs rounded-full px-gutter-md py-gutter-xs font-label text-label-sm cursor-pointer transition-colors disabled:opacity-60 ${
-              isOpen
-                ? "bg-success text-on-success"
-                : "bg-light-surface-container text-light-on-surface-variant border border-light-outline-variant"
-            }`}
-          >
-            {togglingOpen ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : isOpen ? (
-              <CheckCircle2 className="w-3.5 h-3.5" />
-            ) : (
-              <Power className="w-3.5 h-3.5" />
-            )}
-            {isOpen ? "Buka" : "Tutup"}
-          </button>
           <Link
             href="/merchant/settings"
             aria-label="Pengaturan warung"
@@ -285,6 +270,81 @@ export default function MerchantDashboardPage() {
       </header>
 
       <main className="px-page-margin flex flex-col gap-gutter-xl">
+        {/* Prominent Store Open / Close Switch */}
+        <section>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isOpen}
+            disabled={togglingOpen}
+            onClick={handleToggleOpen}
+            className={`w-full rounded-2xl p-4 flex items-center justify-between gap-gutter-md text-left shadow-sm transition-all active:scale-[0.98] cursor-pointer disabled:opacity-70 ${
+              isOpen
+                ? "bg-success text-on-success shadow-success/25"
+                : "bg-light-surface-container-low border-2 border-light-error/40 text-light-on-surface"
+            }`}
+          >
+            <div className="flex items-center gap-gutter-md min-w-0">
+              <span
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                  isOpen
+                    ? "bg-white/20 text-on-success"
+                    : "bg-light-error-container text-light-on-error-container"
+                }`}
+              >
+                {togglingOpen ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : isOpen ? (
+                  <CheckCircle2 className="w-6 h-6" />
+                ) : (
+                  <Power className="w-6 h-6" />
+                )}
+              </span>
+
+              <div className="flex flex-col min-w-0">
+                <span className="font-headline text-title-md leading-tight">
+                  {togglingOpen
+                    ? "Memperbarui Status..."
+                    : isOpen
+                    ? "Warung Sedang BUKA"
+                    : "Warung Sedang TUTUP"}
+                </span>
+                <span
+                  className={`font-body text-body-sm truncate mt-0.5 ${
+                    isOpen
+                      ? "text-on-success/85"
+                      : "text-light-on-surface-variant"
+                  }`}
+                >
+                  {isOpen
+                    ? "Siap terima pesanan · Ketuk switch untuk tutup"
+                    : "Pesanan dijeda · Ketuk switch untuk buka warung"}
+                </span>
+              </div>
+            </div>
+
+            {/* Sliding Switch */}
+            <div className="flex flex-col items-center gap-1 shrink-0">
+              <span
+                className={`w-14 h-8 rounded-full p-1 flex items-center transition-colors ${
+                  isOpen
+                    ? "bg-white/30 justify-end"
+                    : "bg-light-outline-variant/60 justify-start"
+                }`}
+              >
+                <span
+                  className={`w-6 h-6 rounded-full shadow-sm transition-transform flex items-center justify-center text-[9px] font-bold ${
+                    isOpen
+                      ? "bg-white text-success"
+                      : "bg-light-error text-on-error"
+                  }`}
+                >
+                  {isOpen ? "ON" : "OFF"}
+                </span>
+              </span>
+            </div>
+          </button>
+        </section>
         {actionError ? (
           <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
             {actionError}
@@ -446,11 +506,106 @@ export default function MerchantDashboardPage() {
                         {badgeLabel}
                       </span>
                     </div>
-                    <span className="font-body text-body-sm text-light-on-surface-variant truncate">
-                      {order.driver?.profiles?.full_name
-                        ? `Kurir: ${order.driver.profiles.full_name}`
-                        : formatTimeAgo(order.created_at)}
+                    <span className="font-body text-body-sm text-light-on-surface-variant shrink-0">
+                      {new Date(order.created_at).toLocaleString("id-ID", {
+                        day: "numeric",
+                        month: "short",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
                     </span>
+                  </div>
+
+                  {/* Detail Pembeli & Pengantar */}
+                  <div className="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant/70 p-gutter-sm flex flex-col gap-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <User className="w-4 h-4 text-light-on-surface-variant shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <p className="font-body text-[11px] text-light-on-surface-variant leading-none">
+                            Pembeli
+                          </p>
+                          <p className="font-label text-label-md text-light-on-surface truncate mt-0.5">
+                            {order.customer?.full_name || "Pelanggan"}
+                            {order.customer?.phone ? (
+                              <span className="font-normal text-light-on-surface-variant">
+                                {" "}
+                                · {order.customer.phone}
+                              </span>
+                            ) : null}
+                          </p>
+                          {order.dropoff_address ? (
+                            <p className="font-body text-[11px] text-light-on-surface-variant flex items-center gap-1 truncate mt-0.5">
+                              <MapPin className="w-3 h-3 shrink-0" />
+                              <span className="truncate">
+                                {order.dropoff_address}
+                              </span>
+                            </p>
+                          ) : null}
+                        </div>
+                      </div>
+                      {order.customer?.phone ? (
+                        <a
+                          href={createWhatsAppLink(
+                            order.customer.phone,
+                            `Halo ${order.customer.full_name}, ini dari ${activeMerchant.name} terkait pesanan ${order.order_code}.`
+                          )}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label="WhatsApp Pembeli"
+                          className="inline-flex items-center gap-1 rounded-full bg-success/15 text-success px-2 py-1 font-label text-[11px] shrink-0"
+                        >
+                          <MessageCircle className="w-3 h-3" />
+                          WA
+                        </a>
+                      ) : null}
+                    </div>
+
+                    <div className="h-px bg-light-outline-variant/60" />
+
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <Bike className="w-4 h-4 text-brand-gold shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <p className="font-body text-[11px] text-light-on-surface-variant leading-none">
+                            Pengantar / Kurir
+                          </p>
+                          {order.driver ? (
+                            <p className="font-label text-label-md text-light-on-surface truncate mt-0.5">
+                              {order.driver.profiles?.full_name || "Mitra Driver"}
+                              <span className="font-mono text-[11px] font-normal text-light-on-surface-variant">
+                                {" "}
+                                ·{" "}
+                                {order.driver.vehicle_brand
+                                  ? `${order.driver.vehicle_brand} (${order.driver.plate_number})`
+                                  : order.driver.plate_number}
+                              </span>
+                            </p>
+                          ) : (
+                            <p className="font-body text-body-sm text-light-on-surface-variant mt-0.5">
+                              {order.status === "cancelled"
+                                ? "Tanpa pengantar (dibatalkan)"
+                                : "Menunggu kurir mengambil order"}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      {order.driver?.profiles?.phone ? (
+                        <a
+                          href={createWhatsAppLink(
+                            order.driver.profiles.phone,
+                            `Halo ${order.driver.profiles.full_name}, ini dari ${activeMerchant.name} terkait pesanan ${order.order_code}.`
+                          )}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label="WhatsApp Pengantar"
+                          className="inline-flex items-center gap-1 rounded-full bg-brand-gold/25 text-light-on-surface px-2 py-1 font-label text-[11px] shrink-0"
+                        >
+                          <MessageCircle className="w-3 h-3" />
+                          WA
+                        </a>
+                      ) : null}
+                    </div>
                   </div>
 
                   <div className="flex flex-col gap-gutter-xs">
@@ -467,11 +622,7 @@ export default function MerchantDashboardPage() {
                           ) : null}
                         </div>
                       ))
-                    ) : (
-                      <span className="font-body text-body-sm text-light-on-surface-variant">
-                        Pelanggan: {order.customer?.full_name || "Pelanggan"}
-                      </span>
-                    )}
+                    ) : null}
                     {order.customer_note ? (
                       <span className="font-body text-body-sm text-light-on-surface-variant">
                         Catatan: {order.customer_note}
@@ -480,9 +631,14 @@ export default function MerchantDashboardPage() {
                   </div>
 
                   <div className="flex items-center justify-between pt-gutter-xs border-t border-light-outline-variant">
-                    <span className="font-body text-body-sm text-light-on-surface-variant">
-                      Total Pendapatan
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-body text-body-sm text-light-on-surface-variant">
+                        Total Pendapatan
+                      </span>
+                      <span className="rounded-full bg-light-surface-container px-2 py-0.5 font-mono text-[10px] uppercase text-light-on-surface-variant">
+                        {order.payment_method}
+                      </span>
+                    </div>
                     <span className="font-headline text-title-md text-light-on-surface tabular-nums">
                       {formatIDR(orderTotal)}
                     </span>

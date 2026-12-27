@@ -12,6 +12,7 @@ import {
   Trash2,
   Check,
   X,
+  ShoppingBag,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
@@ -20,6 +21,7 @@ import { useMerchantContext } from "@/lib/store/use-merchant-context";
 import {
   createMerchantCategory,
   deleteMerchantCategory,
+  getBranchMenuSoldCounts,
   getBranchMenus,
   getMerchantCategories,
   updateMenu,
@@ -40,6 +42,7 @@ export default function MerchantMenusPage() {
   } = useMerchantContext();
 
   const [menus, setMenus] = useState<Menu[]>([]);
+  const [soldCounts, setSoldCounts] = useState<Record<string, number>>({});
   const [masterCategories, setMasterCategories] = useState<MerchantCategory[]>(
     []
   );
@@ -63,14 +66,18 @@ export default function MerchantMenusPage() {
       if (!silent) setLoading(true);
       setErrorMsg(null);
       try {
-        const [menuData, catData] = await Promise.all([
+        const [menuData, catData, soldData] = await Promise.all([
           getBranchMenus(activeBranch.id),
           getMerchantCategories(activeMerchant.id).catch(
             () => [] as MerchantCategory[]
           ),
+          getBranchMenuSoldCounts(activeBranch.id).catch(
+            () => ({} as Record<string, number>)
+          ),
         ]);
         setMenus(menuData);
         setMasterCategories(catData);
+        setSoldCounts(soldData);
       } catch (err) {
         setErrorMsg(
           err instanceof Error ? err.message : "Gagal memuat daftar menu."
@@ -352,9 +359,14 @@ export default function MerchantMenusPage() {
                       <Pencil className="w-3.5 h-3.5" />
                     </Link>
                   </div>
-                  <span className="font-body text-body-sm text-light-on-surface-variant">
-                    {item.category}
-                  </span>
+                  <div className="flex items-center gap-2 font-body text-body-sm text-light-on-surface-variant">
+                    <span className="truncate">{item.category}</span>
+                    <span aria-hidden="true">•</span>
+                    <span className="inline-flex items-center gap-1 shrink-0 tabular-nums font-medium text-light-on-surface">
+                      <ShoppingBag className="w-3.5 h-3.5 text-brand-gold" />
+                      Terjual {soldCounts[item.id] ?? 0}
+                    </span>
+                  </div>
                   <div className="flex items-center justify-between pt-1">
                     <span className="font-label text-label-md text-light-on-surface tabular-nums">
                       {formatIDR(Number(item.price))}

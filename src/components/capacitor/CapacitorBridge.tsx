@@ -15,6 +15,7 @@ export const NATIVE_AUTH_CALLBACK_URL = "id.kitapesan.app://auth-callback";
 
 const ROOT_PATHS = new Set([
   "/",
+  "/food",
   "/landing",
   "/splash",
   "/login",
@@ -35,7 +36,7 @@ function getParentPath(pathname: string): string {
   if (pathname.startsWith("/merchant/")) return "/merchant";
   if (pathname.startsWith("/driver/")) return "/driver";
   if (pathname.startsWith("/admin/")) return "/admin";
-  return "/";
+  return "/food";
 }
 
 interface ForegroundNotif {
@@ -56,6 +57,58 @@ export function CapacitorBridge() {
   const [exitToast, setExitToast] = useState(false);
   const [foregroundNotif, setForegroundNotif] =
     useState<ForegroundNotif | null>(null);
+
+  // 0. Proteksi global anti White Screen (ChunkLoadError / dynamic import gagal di WebView)
+  useEffect(() => {
+    const maybeRecoverFromChunkError = (message: string) => {
+      const isChunkErr =
+        message.includes("ChunkLoadError") ||
+        message.includes("Loading chunk") ||
+        message.includes("Failed to fetch dynamically imported module") ||
+        message.includes("Importing a module script failed");
+      if (!isChunkErr) return;
+
+      try {
+        const lastReload = Number(
+          window.sessionStorage.getItem("kp_last_chunk_reload") || "0"
+        );
+        if (Date.now() - lastReload > 10000) {
+          window.sessionStorage.setItem(
+            "kp_last_chunk_reload",
+            String(Date.now())
+          );
+          window.location.reload();
+        }
+      } catch {
+        window.location.reload();
+      }
+    };
+
+    const handleWindowError = (event: ErrorEvent) => {
+      maybeRecoverFromChunkError(event.message || event.error?.message || "");
+    };
+
+    const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
+      const reason = event.reason;
+      const msg =
+        typeof reason === "string"
+          ? reason
+          : typeof reason?.message === "string"
+          ? reason.message
+          : "";
+      maybeRecoverFromChunkError(msg);
+    };
+
+    window.addEventListener("error", handleWindowError);
+    window.addEventListener("unhandledrejection", handleUnhandledRejection);
+    return () => {
+      window.removeEventListener("error", handleWindowError);
+      window.removeEventListener(
+        "unhandledrejection",
+        handleUnhandledRejection
+      );
+    };
+  }, []);
 
   // 1. Hardware Back Button & OAuth Deep Link Listener
   useEffect(() => {

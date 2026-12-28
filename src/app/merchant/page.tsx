@@ -1,7 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { Capacitor } from "@capacitor/core";
+import { App as CapacitorApp } from "@capacitor/app";
+import { PushNotifications } from "@capacitor/push-notifications";
 import {
   Store,
   CheckCircle2,
@@ -16,6 +19,7 @@ import {
   Bike,
   MapPin,
   MessageCircle,
+  Printer,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
@@ -31,6 +35,11 @@ import {
   type MerchantTodayStats,
 } from "@/lib/supabase/queries/merchant";
 import { createWhatsAppLink, formatIDR } from "@/lib/utils/format";
+import { playOrderAlarm, stopOrderAlarm } from "@/lib/utils/order-sound";
+import {
+  loadMerchantPrinterSettings,
+  printReceiptSmart,
+} from "@/lib/utils/printer";
 
 type OrderTab = "aktif" | "pending" | "cooking" | "ready" | "riwayat";
 
@@ -71,8 +80,14 @@ export default function MerchantDashboardPage() {
   });
   const [loadingOrders, setLoadingOrders] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [printNotice, setPrintNotice] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [printingOrderId, setPrintingOrderId] = useState<string | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
   const [tab, setTab] = useState<OrderTab>("aktif");
+  const knownPendingIdsRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     if (activeBranch) {
@@ -90,6 +105,20 @@ export default function MerchantDashboardPage() {
       ]);
       setOrders(ordersData);
       setStats(statsData);
+
+      // Bunyikan alarm jika ada pesanan baru (pending) yang baru masuk
+      const pendingIds = new Set(
+        ordersData.filter((o) => o.status === "pending").map((o) => o.id)
+      );
+      if (knownPendingIdsRef.current !== null) {
+        const hasNewPending = Array.from(pendingIds).some(
+          (id) => !knownPendingIdsRef.current!.has(id)
+        );
+        if (hasNewPending) {
+          playOrderAlarm();
+        }
+      }
+      knownPendingIdsRef.current = pendingIds;
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : "Gagal memuat pesanan."
@@ -101,6 +130,7 @@ export default function MerchantDashboardPage() {
 
   useEffect(() => {
     if (!activeBranch) return;
+    knownPendingIdsRef.current = null;
     setLoadingOrders(true);
     loadOrdersAndStats();
 
@@ -120,7 +150,47 @@ export default function MerchantDashboardPage() {
       )
       .subscribe();
 
+    // Auto-refresh saat tab/aplikasi kembali aktif dari background
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        loadOrdersAndStats();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+
+    // Fallback polling ringan setiap 8 detik saat layar aktif (antisipasi WebSocket putus di jaringan seluler)
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadOrdersAndStats();
+      }
+    }, 8000);
+
+    // Listener native APK: langsung refresh saat push notification masuk atau app resume
+    let appStateHandle: { remove: () => Promise<void> } | null = null;
+    let pushRecvHandle: { remove: () => Promise<void> } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      CapacitorApp.addListener("appStateChange", ({ isActive }) => {
+        if (isActive) {
+          loadOrdersAndStats();
+        }
+      }).then((h) => {
+        appStateHandle = h;
+      });
+
+      PushNotifications.addListener("pushNotificationReceived", () => {
+        loadOrdersAndStats();
+      }).then((h) => {
+        pushRecvHandle = h;
+      });
+    }
+
     return () => {
+      window.clearInterval(pollTimer);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      appStateHandle?.remove();
+      pushRecvHandle?.remove();
       supabase.removeChannel(channel);
     };
   }, [activeBranch, loadOrdersAndStats]);
@@ -142,14 +212,82 @@ export default function MerchantDashboardPage() {
     }
   };
 
+  const handlePrintOrder = useCallback(
+    async (order: MerchantOrderRow) => {
+      if (!activeBranch || !activeMerchant) return;
+      setPrintingOrderId(order.id);
+      setPrintNotice(null);
+      try {
+        const settings = loadMerchantPrinterSettings(activeBranch.id);
+        const orderTotal =
+          Number(order.subtotal_amount) > 0
+            ? Number(order.subtotal_amount)
+            : Number(order.total_amount ?? 0);
+        const items =
+          order.order_items && order.order_items.length > 0
+            ? order.order_items.map((it) => ({
+                name: it.menu_name_snapshot,
+                qty: Number(it.quantity ?? 1),
+                priceText: formatIDR(
+                  Number(it.unit_price_snapshot ?? 0) * Number(it.quantity ?? 1)
+                ),
+              }))
+            : [{ name: "Pesanan", qty: 1, priceText: formatIDR(orderTotal) }];
+
+        const res = await printReceiptSmart({
+          merchantName: activeMerchant.name,
+          branchName: activeBranch.branch_name,
+          address: activeBranch.address_text,
+          orderCode: order.order_code,
+          dateTime: new Date(order.created_at).toLocaleString("id-ID", {
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          customerName: order.customer?.full_name || "Pelanggan",
+          paymentMethod: order.payment_method,
+          items,
+          totalText: formatIDR(orderTotal),
+          settings,
+        });
+
+        setPrintNotice({
+          type: res.ok ? "success" : "error",
+          text: res.message,
+        });
+      } catch (err) {
+        setPrintNotice({
+          type: "error",
+          text:
+            err instanceof Error ? err.message : "Gagal mencetak struk pesanan.",
+        });
+      } finally {
+        setPrintingOrderId(null);
+      }
+    },
+    [activeBranch, activeMerchant]
+  );
+
   const handleUpdateOrder = async (
     orderId: string,
     nextStatus: "cooking" | "ready" | "cancelled"
   ) => {
+    stopOrderAlarm();
     setUpdatingOrderId(orderId);
     setActionError(null);
     try {
       await updateMerchantOrderStatus(orderId, nextStatus);
+      if (nextStatus === "cooking" && activeBranch) {
+        const settings = loadMerchantPrinterSettings(activeBranch.id);
+        if (settings.autoPrint) {
+          const target = orders.find((o) => o.id === orderId);
+          if (target) {
+            void handlePrintOrder(target);
+          }
+        }
+      }
       await loadOrdersAndStats();
     } catch (err) {
       setActionError(
@@ -348,6 +486,25 @@ export default function MerchantDashboardPage() {
         {actionError ? (
           <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
             {actionError}
+          </div>
+        ) : null}
+
+        {printNotice ? (
+          <div
+            className={`rounded-xl px-gutter-md py-gutter-sm font-body text-body-sm flex items-center justify-between gap-2 ${
+              printNotice.type === "success"
+                ? "bg-success/15 text-success"
+                : "bg-light-error-container text-light-on-error-container"
+            }`}
+          >
+            <span>{printNotice.text}</span>
+            <button
+              type="button"
+              onClick={() => setPrintNotice(null)}
+              className="font-label text-label-sm underline shrink-0 cursor-pointer"
+            >
+              Tutup
+            </button>
           </div>
         ) : null}
 
@@ -684,6 +841,26 @@ export default function MerchantDashboardPage() {
                     <div className="rounded-full bg-success/10 text-success py-2 text-center font-label text-label-sm">
                       Menunggu Kurir Mengambil Pesanan
                     </div>
+                  ) : null}
+
+                  {order.status !== "cancelled" ? (
+                    <button
+                      type="button"
+                      disabled={printingOrderId === order.id}
+                      onClick={() => handlePrintOrder(order)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface px-gutter-md py-2 font-label text-label-sm hover:border-ink transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {printingOrderId === order.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Printer className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {printingOrderId === order.id
+                          ? "Mencetak Struk..."
+                          : "Cetak Struk"}
+                      </span>
+                    </button>
                   ) : null}
                 </article>
               );

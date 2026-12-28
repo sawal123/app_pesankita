@@ -125,10 +125,12 @@ export default function DriverHomePage() {
       }
 
       // Bunyikan dering alarm jika ada tawaran eksklusif baru masuk saat driver online
-      const incomingIds = new Set(incomingOffers.map((o) => o.offer_id));
+      const incomingIds = new Set(
+        incomingOffers.map((o) => `${o.offer_id}:${o.offered_at}`)
+      );
       if (knownOfferIdsRef.current !== null && driver.is_online && !active) {
         const hasNewOffer = incomingOffers.some(
-          (o) => !knownOfferIdsRef.current!.has(o.offer_id)
+          (o) => !knownOfferIdsRef.current!.has(`${o.offer_id}:${o.offered_at}`)
         );
         if (hasNewOffer) {
           playOrderAlarm();
@@ -293,13 +295,14 @@ export default function DriverHomePage() {
     if (offers.length === 0) return;
     const syncedNow = nowMs + clockOffsetMs;
     for (const offer of offers) {
+      const offerKey = `${offer.offer_id}:${offer.offered_at}`;
       const expiresMs = new Date(offer.expires_at).getTime();
       if (
         Number.isFinite(expiresMs) &&
         syncedNow >= expiresMs &&
-        !expiredHandledRef.current.has(offer.offer_id)
+        !expiredHandledRef.current.has(offerKey)
       ) {
-        expiredHandledRef.current.add(offer.offer_id);
+        expiredHandledRef.current.add(offerKey);
         handleRespondOffer(offer.offer_id, "expire");
       }
     }

@@ -86,6 +86,7 @@ export function BottomNav({ role = "customer" }: { role?: Role }) {
           <Link
             key={item.href}
             href={item.href}
+            prefetch={false}
             aria-current={isActive ? "page" : undefined}
             className={`relative flex flex-col items-center gap-1 py-0.5 transition-colors ${
               isActive

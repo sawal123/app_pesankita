@@ -37,10 +37,14 @@ import {
 } from "@/lib/supabase/queries/merchant";
 import {
   DEFAULT_PRINTER_SETTINGS,
+  isNativePrinterAvailable,
+  listNativeBluetoothPrinters,
   loadMerchantPrinterSettings,
+  openNativeBluetoothSettings,
   printSampleReceipt,
   saveMerchantPrinterSettings,
   scanBluetoothPrinter,
+  type BluetoothPrinterDevice,
   type MerchantPrinterSettings,
   type PrinterConnectionType,
   type PrinterPaperSize,
@@ -111,6 +115,11 @@ export default function MerchantSettingsPage() {
   const [printerSettings, setPrinterSettings] =
     useState<MerchantPrinterSettings>(DEFAULT_PRINTER_SETTINGS);
   const [scanningBt, setScanningBt] = useState(false);
+  const [pairedDevices, setPairedDevices] = useState<BluetoothPrinterDevice[]>(
+    []
+  );
+  const [showPairedList, setShowPairedList] = useState(false);
+  const [testingPrint, setTestingPrint] = useState(false);
 
   // Password fields
   const [newPassword, setNewPassword] = useState("");
@@ -262,6 +271,19 @@ export default function MerchantSettingsPage() {
     setScanningBt(true);
     setFeedback(null);
     try {
+      if (isNativePrinterAvailable()) {
+        const devices = await listNativeBluetoothPrinters();
+        setPairedDevices(devices);
+        setShowPairedList(true);
+        if (devices.length === 0) {
+          setFeedback({
+            type: "error",
+            text: "Belum ada printer Bluetooth yang dipasangkan (paired) di HP ini. Pasangkan printer lewat Pengaturan Bluetooth HP terlebih dahulu.",
+          });
+        }
+        return;
+      }
+
       const device = await scanBluetoothPrinter();
       if (device) {
         const next: MerchantPrinterSettings = {
@@ -279,13 +301,30 @@ export default function MerchantSettingsPage() {
       }
     } catch (err) {
       // Abaikan jika user membatalkan dialog pilihan perangkat
-      const msg = err instanceof Error ? err.message : "Gagal memindai printer.";
+      const msg =
+        err instanceof Error ? err.message : "Gagal memindai printer.";
       if (!msg.toLowerCase().includes("cancel")) {
         setFeedback({ type: "error", text: msg });
       }
     } finally {
       setScanningBt(false);
     }
+  };
+
+  const handleSelectPairedDevice = (dev: BluetoothPrinterDevice) => {
+    const next: MerchantPrinterSettings = {
+      ...printerSettings,
+      connectionType: "bluetooth",
+      printerName: dev.name,
+      printerDeviceId: dev.address,
+    };
+    setPrinterSettings(next);
+    saveMerchantPrinterSettings(activeBranch.id, next);
+    setShowPairedList(false);
+    setFeedback({
+      type: "success",
+      text: `Printer "${dev.name}" (${dev.address}) berhasil dihubungkan.`,
+    });
   };
 
   const handleSavePrinter = (e: React.FormEvent) => {
@@ -297,19 +336,22 @@ export default function MerchantSettingsPage() {
     });
   };
 
-  const handleTestPrint = () => {
+  const handleTestPrint = async () => {
     setFeedback(null);
-    const ok = printSampleReceipt({
-      merchantName: activeMerchant.name,
-      branchName: activeBranch.branch_name,
-      address: activeBranch.address_text,
-      settings: printerSettings,
-    });
-    if (!ok) {
-      setFeedback({
-        type: "error",
-        text: "Popup cetak diblokir browser. Izinkan popup untuk mencetak struk.",
+    setTestingPrint(true);
+    try {
+      const res = await printSampleReceipt({
+        merchantName: activeMerchant.name,
+        branchName: activeBranch.branch_name,
+        address: activeBranch.address_text,
+        settings: printerSettings,
       });
+      setFeedback({
+        type: res.ok ? "success" : "error",
+        text: res.message,
+      });
+    } finally {
+      setTestingPrint(false);
     }
   };
 
@@ -685,13 +727,17 @@ export default function MerchantSettingsPage() {
             {/* Pemilihan Perangkat Printer */}
             <section className="rounded-2xl bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-md">
               <div className="flex items-center justify-between gap-2">
-                <div>
+                <div className="min-w-0">
                   <p className="font-label text-label-md text-light-on-surface">
                     Perangkat Printer
                   </p>
-                  <p className="font-body text-[12px] text-light-on-surface-variant">
+                  <p className="font-body text-[12px] text-light-on-surface-variant truncate">
                     {printerSettings.printerName
-                      ? `Terpilih: ${printerSettings.printerName}`
+                      ? `Terpilih: ${printerSettings.printerName}${
+                          printerSettings.printerDeviceId
+                            ? ` (${printerSettings.printerDeviceId})`
+                            : ""
+                        }`
                       : "Belum ada printer dipilih"}
                   </p>
                 </div>
@@ -711,6 +757,67 @@ export default function MerchantSettingsPage() {
                   </button>
                 ) : null}
               </div>
+
+              {showPairedList &&
+              printerSettings.connectionType === "bluetooth" ? (
+                <div className="flex flex-col gap-1.5 pt-1 border-t border-light-outline-variant/70">
+                  <div className="flex items-center justify-between">
+                    <span className="font-label text-label-sm text-light-on-surface">
+                      Perangkat Bluetooth Terpasang ({pairedDevices.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={openNativeBluetoothSettings}
+                      className="font-label text-[11px] text-light-primary underline cursor-pointer"
+                    >
+                      Pengaturan Bluetooth HP
+                    </button>
+                  </div>
+                  {pairedDevices.length === 0 ? (
+                    <p className="font-body text-[12px] text-light-on-surface-variant py-1">
+                      Belum ada perangkat terpasang. Ketuk{" "}
+                      <strong>Pengaturan Bluetooth HP</strong> untuk menyambungkan
+                      printer thermal Anda, lalu klik <strong>Cari Printer</strong>{" "}
+                      lagi.
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-1.5 max-h-48 overflow-y-auto">
+                      {pairedDevices.map((dev) => {
+                        const isSelected =
+                          printerSettings.printerDeviceId === dev.address;
+                        return (
+                          <button
+                            key={dev.address}
+                            type="button"
+                            onClick={() => handleSelectPairedDevice(dev)}
+                            className={`w-full rounded-xl px-3 py-2.5 border text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                              isSelected
+                                ? "bg-brand-gold/20 border-ink"
+                                : "bg-light-surface border-light-outline-variant hover:border-ink"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="font-label text-label-md text-light-on-surface truncate">
+                                {dev.name}
+                              </p>
+                              <p className="font-mono text-[11px] text-light-on-surface-variant">
+                                {dev.address}
+                              </p>
+                            </div>
+                            {isSelected ? (
+                              <CheckCircle2 className="w-4 h-4 text-success shrink-0" />
+                            ) : (
+                              <span className="font-label text-[11px] text-light-primary shrink-0">
+                                Pilih
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : null}
 
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-sm text-light-on-surface">
@@ -874,11 +981,16 @@ export default function MerchantSettingsPage() {
             <div className="grid grid-cols-2 gap-gutter-sm">
               <button
                 type="button"
+                disabled={testingPrint}
                 onClick={handleTestPrint}
-                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-light-surface-container-low border border-light-outline-variant text-light-on-surface py-3 font-label text-label-md cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-light-surface-container-low border border-light-outline-variant text-light-on-surface py-3 font-label text-label-md cursor-pointer disabled:opacity-60"
               >
-                <Printer className="w-4 h-4" />
-                <span>Tes Cetak</span>
+                {testingPrint ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Printer className="w-4 h-4" />
+                )}
+                <span>{testingPrint ? "Mencetak..." : "Tes Cetak"}</span>
               </button>
               <button
                 type="submit"

@@ -46,7 +46,7 @@ export default function SplashPage() {
         </div>
 
         <Link
-          href="/"
+          href="/food"
           className="inline-flex items-center justify-center rounded-full bg-ink text-on-ink px-gutter-xl py-gutter-md font-label text-label-md"
         >
           Lanjut ke Beranda

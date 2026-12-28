@@ -85,7 +85,7 @@ function WarungDetailContent() {
           Warung Tidak Ditemukan
         </p>
         <Link
-          href="/"
+          href="/food"
           className="rounded-full bg-ink text-on-ink px-gutter-lg py-2 font-label text-label-md"
         >
           Kembali ke Beranda
@@ -146,7 +146,7 @@ function WarungDetailContent() {
         />
         <div className="absolute inset-0 bg-gradient-to-t from-ink/70 via-transparent to-ink/30" />
         <Link
-          href="/"
+          href="/food"
           aria-label="Kembali"
           className="absolute top-gutter-lg left-page-margin w-10 h-10 rounded-full bg-light-surface-container-lowest/95 text-light-on-surface flex items-center justify-center shadow-sm"
         >

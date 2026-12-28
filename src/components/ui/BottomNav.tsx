@@ -27,7 +27,7 @@ interface NavItem {
 
 const NAV_BY_ROLE: Record<Role, NavItem[]> = {
   customer: [
-    { label: "Beranda", href: "/", icon: Home },
+    { label: "Beranda", href: "/food", icon: Home },
     { label: "Pesanan", href: "/orders", icon: ReceiptText },
     { label: "Promo", href: "/profile/vouchers", icon: Tag },
     { label: "Keranjang", href: "/checkout", icon: ShoppingBag },
@@ -68,6 +68,7 @@ export function BottomNav({ role = "customer" }: { role?: Role }) {
         const Icon = item.icon;
         const isActive =
           item.href === "/" ||
+          item.href === "/food" ||
           item.href === "/merchant" ||
           item.href === "/driver"
             ? pathname === item.href

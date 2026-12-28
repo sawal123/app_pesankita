@@ -582,7 +582,7 @@ export default function MerchantSettingsPage() {
                 Pindah Mode Aplikasi
               </h2>
               <Link
-                href="/"
+                href="/food"
                 className="rounded-xl bg-ink text-on-ink p-gutter-md flex items-center justify-between gap-gutter-md"
               >
                 <div className="flex items-center gap-gutter-md">

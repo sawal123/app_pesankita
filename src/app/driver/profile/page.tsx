@@ -305,7 +305,7 @@ export default function DriverProfilePage() {
           </h2>
           <div className="grid grid-cols-1 gap-gutter-sm">
             <Link
-              href="/"
+              href="/food"
               className="rounded-xl bg-brand-gold text-on-brand-gold p-gutter-md flex items-center justify-between gap-gutter-md"
             >
               <div className="flex items-center gap-gutter-md">

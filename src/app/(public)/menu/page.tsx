@@ -68,7 +68,7 @@ function MenuDetailContent() {
           Menu Tidak Ditemukan
         </p>
         <Link
-          href="/"
+          href="/food"
           className="rounded-full bg-ink text-on-ink px-gutter-lg py-2 font-label text-label-md"
         >
           Kembali ke Beranda

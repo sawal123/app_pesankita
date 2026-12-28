@@ -267,7 +267,7 @@ export default function CheckoutPage() {
             Yuk pilih makanan favorit Anda dari warung terdekat!
           </p>
           <Link
-            href="/"
+            href="/food"
             className="rounded-full bg-brand-gold text-on-brand-gold px-gutter-xl py-2.5 font-label text-label-md"
           >
             Jelajahi Warung

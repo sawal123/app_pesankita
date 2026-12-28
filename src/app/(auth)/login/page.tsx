@@ -59,7 +59,7 @@ function LoginContent() {
       } else if (p?.is_driver) {
         router.push("/driver");
       } else {
-        router.push(nextPath && nextPath.startsWith("/") ? nextPath : "/");
+        router.push(nextPath && nextPath.startsWith("/") ? nextPath : "/food");
       }
     },
     [router, searchParams]
@@ -191,7 +191,7 @@ function LoginContent() {
         }
 
         if (data.session) {
-          router.push("/");
+          router.push("/food");
         } else {
           setSuccessMsg(
             "Pendaftaran berhasil! Cek email Anda untuk verifikasi, lalu masuk kembali."

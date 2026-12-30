@@ -123,6 +123,8 @@ export interface Order {
   dropoff_address: string;
   dropoff_lat: number;
   dropoff_lng: number;
+  recipient_name?: string | null;
+  recipient_phone?: string | null;
   customer_note: string | null;
   distance_km: number;
   subtotal_amount: number;

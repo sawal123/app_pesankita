@@ -246,7 +246,8 @@ export default function MerchantDashboardPage() {
             hour: "2-digit",
             minute: "2-digit",
           }),
-          customerName: order.customer?.full_name || "Pelanggan",
+          customerName:
+            order.recipient_name || order.customer?.full_name || "Pelanggan",
           paymentMethod: order.payment_method,
           items,
           totalText: formatIDR(orderTotal),
@@ -680,14 +681,17 @@ export default function MerchantDashboardPage() {
                         <User className="w-4 h-4 text-light-on-surface-variant shrink-0 mt-0.5" />
                         <div className="min-w-0">
                           <p className="font-body text-[11px] text-light-on-surface-variant leading-none">
-                            Pembeli
+                            Penerima / Pembeli
                           </p>
                           <p className="font-label text-label-md text-light-on-surface truncate mt-0.5">
-                            {order.customer?.full_name || "Pelanggan"}
-                            {order.customer?.phone ? (
+                            {order.recipient_name ||
+                              order.customer?.full_name ||
+                              "Pelanggan"}
+                            {(order.recipient_phone || order.customer?.phone) ? (
                               <span className="font-normal text-light-on-surface-variant">
                                 {" "}
-                                · {order.customer.phone}
+                                ·{" "}
+                                {order.recipient_phone || order.customer?.phone}
                               </span>
                             ) : null}
                           </p>
@@ -701,11 +705,17 @@ export default function MerchantDashboardPage() {
                           ) : null}
                         </div>
                       </div>
-                      {order.customer?.phone ? (
+                      {(order.recipient_phone || order.customer?.phone) ? (
                         <a
                           href={createWhatsAppLink(
-                            order.customer.phone,
-                            `Halo ${order.customer.full_name}, ini dari ${activeMerchant.name} terkait pesanan ${order.order_code}.`
+                            (order.recipient_phone || order.customer?.phone)!,
+                            `Halo ${
+                              order.recipient_name ||
+                              order.customer?.full_name ||
+                              "Pelanggan"
+                            }, ini dari ${activeMerchant.name} terkait pesanan ${
+                              order.order_code
+                            }.`
                           )}
                           target="_blank"
                           rel="noreferrer"

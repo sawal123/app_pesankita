@@ -425,7 +425,12 @@ export default function DriverActiveDeliveryPage() {
                 <div>
                   <span className="font-label text-label-sm text-light-on-surface-variant">
                     Titik Antar ({Number(order.distance_km).toFixed(1)} km) •{" "}
-                    {order.customer?.full_name || "Pelanggan"}
+                    {order.recipient_name ||
+                      order.customer?.full_name ||
+                      "Pelanggan"}
+                    {(order.recipient_phone || order.customer?.phone)
+                      ? ` (${order.recipient_phone || order.customer?.phone})`
+                      : ""}
                   </span>
                   <h2 className="font-headline text-title-md text-light-on-surface">
                     {order.dropoff_address}
@@ -448,22 +453,28 @@ export default function DriverActiveDeliveryPage() {
                 Buka Rute ke Pembeli
               </a>
 
-              {order.customer?.phone ? (
+              {(order.recipient_phone || order.customer?.phone) ? (
                 <div className="grid grid-cols-2 gap-gutter-sm">
                   <a
                     href={createWhatsAppLink(
-                      order.customer.phone,
-                      `Halo Kak ${order.customer.full_name}, saya driver Kita Pesan sedang menuju lokasi Anda untuk pesanan ${order.order_code}.`
+                      (order.recipient_phone || order.customer?.phone)!,
+                      `Halo Kak ${
+                        order.recipient_name ||
+                        order.customer?.full_name ||
+                        "Pelanggan"
+                      }, saya driver Kita Pesan sedang menuju lokasi Anda untuk pesanan ${
+                        order.order_code
+                      }.`
                     )}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center justify-center gap-2 rounded-full bg-success text-on-success py-2.5 font-label text-label-md"
                   >
                     <MessageCircle className="w-4 h-4" />
-                    Chat Pembeli
+                    Chat Penerima
                   </a>
                   <a
-                    href={`tel:${order.customer.phone}`}
+                    href={`tel:${order.recipient_phone || order.customer?.phone}`}
                     className="inline-flex items-center justify-center gap-2 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface py-2.5 font-label text-label-md"
                   >
                     <Phone className="w-4 h-4" />

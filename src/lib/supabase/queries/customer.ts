@@ -336,6 +336,8 @@ export async function createCustomerOrder(input: {
   dropoff_address: string;
   dropoff_lat: number;
   dropoff_lng: number;
+  recipient_name?: string;
+  recipient_phone?: string;
   customer_note?: string;
   payment_method: PaymentMethod;
   promo_id?: string | null;
@@ -355,6 +357,8 @@ export async function createCustomerOrder(input: {
     p_payment_method: input.payment_method,
     p_promo_id: input.promo_id ?? null,
     p_items: input.items,
+    p_recipient_name: input.recipient_name?.trim() || null,
+    p_recipient_phone: input.recipient_phone?.trim() || null,
   });
 
   if (error) {

@@ -15,6 +15,8 @@ import {
   ShoppingBag,
   Loader2,
   AlertTriangle,
+  User,
+  Phone,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { MapPicker } from "@/components/maps/MapPicker";
@@ -57,7 +59,17 @@ export default function CheckoutPage() {
   const [promos, setPromos] = useState<PublicPromoWithBranch[]>([]);
   const [availableDrivers, setAvailableDrivers] = useState<number>(-1);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cod");
+  const [useAccountRecipient, setUseAccountRecipient] = useState(true);
+  const [recipientName, setRecipientName] = useState("");
+  const [recipientPhone, setRecipientPhone] = useState("");
   const [deliveryNote, setDeliveryNote] = useState("");
+
+  useEffect(() => {
+    if (useAccountRecipient) {
+      setRecipientName(profile?.full_name || "");
+      setRecipientPhone(profile?.phone || "");
+    }
+  }, [useAccountRecipient, profile?.full_name, profile?.phone]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
@@ -209,6 +221,19 @@ export default function CheckoutPage() {
       return;
     }
 
+    const cleanRecipientName = recipientName.trim();
+    const cleanRecipientPhone = recipientPhone.trim();
+    if (!cleanRecipientName) {
+      setErrorMsg("Nama penerima wajib diisi.");
+      return;
+    }
+    if (cleanRecipientPhone.replace(/\D/g, "").length < 8) {
+      setErrorMsg(
+        "Nomor HP / WhatsApp penerima yang dapat dihubungi wajib diisi (minimal 8 digit)."
+      );
+      return;
+    }
+
     submittingRef.current = true;
     setSubmitting(true);
     setErrorMsg(null);
@@ -218,6 +243,8 @@ export default function CheckoutPage() {
         dropoff_address: dropoffText,
         dropoff_lat: dropoffLat,
         dropoff_lng: dropoffLng,
+        recipient_name: cleanRecipientName,
+        recipient_phone: cleanRecipientPhone,
         customer_note: [selectedAddress?.landmark, deliveryNote.trim()]
           .filter(Boolean)
           .join(" • "),
@@ -393,6 +420,76 @@ export default function CheckoutPage() {
             placeholder="Patokan atau catatan untuk driver..."
             className="w-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant px-gutter-md py-2 font-body text-body-sm text-light-on-surface focus:border-ink focus:outline-none"
           />
+        </section>
+
+        {/* Data Penerima */}
+        <section className="rounded-xl bg-light-surface-container-low p-gutter-lg flex flex-col gap-gutter-sm border border-light-outline-variant">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-label text-label-md text-light-on-surface">
+              <User className="w-4 h-4 text-light-primary" />
+              Data Penerima
+            </span>
+          </div>
+
+          <label className="flex items-center gap-2.5 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant px-gutter-md py-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={useAccountRecipient}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setUseAccountRecipient(checked);
+                if (checked) {
+                  setRecipientName(profile?.full_name || "");
+                  setRecipientPhone(profile?.phone || "");
+                } else {
+                  setRecipientName("");
+                  setRecipientPhone("");
+                }
+              }}
+              className="w-4 h-4 accent-ink rounded cursor-pointer"
+            />
+            <span className="font-label text-label-sm text-light-on-surface">
+              Gunakan nama akun sekarang
+              {profile?.full_name ? ` (${profile.full_name})` : ""}
+            </span>
+          </label>
+
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-label-sm text-light-on-surface">
+              Nama Penerima
+            </span>
+            <div className="relative">
+              <User className="w-4 h-4 text-light-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                required
+                value={recipientName}
+                onChange={(e) => {
+                  if (useAccountRecipient) setUseAccountRecipient(false);
+                  setRecipientName(e.target.value);
+                }}
+                placeholder="Nama orang yang menerima pesanan"
+                className="w-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant pl-9 pr-gutter-md py-2 font-body text-body-sm text-light-on-surface focus:border-ink focus:outline-none"
+              />
+            </div>
+          </label>
+
+          <label className="flex flex-col gap-1">
+            <span className="font-label text-label-sm text-light-on-surface">
+              Nomor HP / WhatsApp yang Dapat Dihubungi
+            </span>
+            <div className="relative">
+              <Phone className="w-4 h-4 text-light-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="tel"
+                required
+                value={recipientPhone}
+                onChange={(e) => setRecipientPhone(e.target.value)}
+                placeholder="Contoh: 081234567890"
+                className="w-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant pl-9 pr-gutter-md py-2 font-body text-body-sm text-light-on-surface tabular-nums focus:border-ink focus:outline-none"
+              />
+            </div>
+          </label>
         </section>
 
         {/* Order Items */}

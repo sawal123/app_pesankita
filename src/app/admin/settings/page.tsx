@@ -47,6 +47,7 @@ export default function AdminSettingsPage() {
   const [offerTimeoutSec, setOfferTimeoutSec] = useState("20");
   const [maxConsecutiveRejects, setMaxConsecutiveRejects] = useState("3");
   const [rejectCooldownMin, setRejectCooldownMin] = useState("15");
+  const [completeRadiusM, setCompleteRadiusM] = useState("20");
 
   useEffect(() => {
     if (!adminReady) return;
@@ -72,6 +73,7 @@ export default function AdminSettingsPage() {
         setOfferTimeoutSec(String(data.offer_timeout_seconds ?? 20));
         setMaxConsecutiveRejects(String(data.max_consecutive_rejects ?? 3));
         setRejectCooldownMin(String(data.reject_cooldown_minutes ?? 15));
+        setCompleteRadiusM(String(data.driver_complete_radius_meters ?? 20));
       })
       .catch((err) => {
         if (!active) return;
@@ -103,6 +105,7 @@ export default function AdminSettingsPage() {
     const parsedOfferTimeout = Number(offerTimeoutSec);
     const parsedMaxRejects = Number(maxConsecutiveRejects);
     const parsedCooldownMin = Number(rejectCooldownMin);
+    const parsedCompleteRadiusM = Number(completeRadiusM);
 
     if (
       !baseDistance.trim() ||
@@ -115,6 +118,7 @@ export default function AdminSettingsPage() {
       !offerTimeoutSec.trim() ||
       !maxConsecutiveRejects.trim() ||
       !rejectCooldownMin.trim() ||
+      !completeRadiusM.trim() ||
       !Number.isFinite(parsedBaseDistance) ||
       !Number.isFinite(parsedBaseFee) ||
       !Number.isFinite(parsedPerKmFee) ||
@@ -124,11 +128,20 @@ export default function AdminSettingsPage() {
       !Number.isFinite(parsedMinDeposit) ||
       !Number.isFinite(parsedOfferTimeout) ||
       !Number.isFinite(parsedMaxRejects) ||
-      !Number.isFinite(parsedCooldownMin)
+      !Number.isFinite(parsedCooldownMin) ||
+      !Number.isFinite(parsedCompleteRadiusM)
     ) {
       setFeedback({
         type: "error",
         text: "Seluruh kolom tarif, komisi, dan aturan antrean driver wajib diisi angka yang valid.",
+      });
+      return;
+    }
+
+    if (parsedCompleteRadiusM < 0 || parsedCompleteRadiusM > 5000) {
+      setFeedback({
+        type: "error",
+        text: "Radius selesai pengantaran harus berada di antara 0 sampai 5000 meter (0 = tanpa batas).",
       });
       return;
     }
@@ -222,6 +235,7 @@ export default function AdminSettingsPage() {
         offer_timeout_seconds: Math.round(parsedOfferTimeout),
         max_consecutive_rejects: Math.round(parsedMaxRejects),
         reject_cooldown_minutes: Math.round(parsedCooldownMin),
+        driver_complete_radius_meters: Math.round(parsedCompleteRadiusM),
       });
       setFeedback({
         type: "success",
@@ -693,6 +707,24 @@ export default function AdminSettingsPage() {
                   />
                 </label>
               </div>
+              <label className="flex flex-col gap-1 pt-2 border-t border-slate-100">
+                <span className="text-xs font-semibold text-slate-700">
+                  Radius Selesai Pengantaran dari Lokasi Pembeli (meter)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={5000}
+                  value={completeRadiusM}
+                  onChange={(e) => setCompleteRadiusM(e.target.value)}
+                  className="rounded-xl border border-slate-200 px-3 py-2 text-sm tabular-nums"
+                />
+                <span className="text-[11px] text-slate-500">
+                  Default 20 meter. Driver hanya bisa menekan Selesaikan
+                  Pengantaran saat berada dalam radius ini dari titik pembeli
+                  (isi 0 untuk menonaktifkan batas jarak).
+                </span>
+              </label>
             </div>
 
             <button

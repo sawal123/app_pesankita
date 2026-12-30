@@ -29,6 +29,21 @@ import {
   type DriverOrderRow,
 } from "@/lib/supabase/queries/driver";
 import { createWhatsAppLink, formatIDR } from "@/lib/utils/format";
+import { haversineKm } from "@/lib/utils/distance";
+
+function extractErrorMsg(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (
+    typeof err === "object" &&
+    err !== null &&
+    "message" in err &&
+    typeof (err as { message?: unknown }).message === "string" &&
+    (err as { message: string }).message.trim()
+  ) {
+    return (err as { message: string }).message;
+  }
+  return fallback;
+}
 
 export default function DriverActiveDeliveryPage() {
   const {
@@ -48,8 +63,30 @@ export default function DriverActiveDeliveryPage() {
   const [gpsStatus, setGpsStatus] = useState<
     "idle" | "tracking" | "denied" | "unsupported"
   >("idle");
+  const [driverCoords, setDriverCoords] = useState<{
+    lat: number;
+    lng: number;
+  } | null>(null);
+  const [maxCompleteRadiusM, setMaxCompleteRadiusM] = useState<number>(20);
   const lastBroadcastAtRef = useRef(0);
   const lastDbSyncAtRef = useRef(0);
+
+  useEffect(() => {
+    supabase
+      .from("platform_settings")
+      .select("driver_complete_radius_meters")
+      .eq("id", 1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (
+          data &&
+          typeof data.driver_complete_radius_meters === "number" &&
+          Number.isFinite(data.driver_complete_radius_meters)
+        ) {
+          setMaxCompleteRadiusM(data.driver_complete_radius_meters);
+        }
+      });
+  }, []);
 
   const loadActiveOrder = useCallback(
     async (silent = false) => {
@@ -101,6 +138,7 @@ export default function DriverActiveDeliveryPage() {
 
     const handleCoords = (lat: number, lng: number) => {
       setGpsStatus("tracking");
+      setDriverCoords({ lat, lng });
       const now = Date.now();
 
       if (subscribed && now - lastBroadcastAtRef.current >= 4000) {
@@ -176,20 +214,68 @@ export default function DriverActiveDeliveryPage() {
     }
   };
 
+  const distanceToDropoffM =
+    order &&
+    driverCoords &&
+    order.dropoff_lat != null &&
+    order.dropoff_lng != null
+      ? Math.round(
+          haversineKm(
+            driverCoords.lat,
+            driverCoords.lng,
+            order.dropoff_lat,
+            order.dropoff_lng
+          ) * 1000
+        )
+      : null;
+
+  const isWithinCompleteRadius =
+    maxCompleteRadiusM <= 0 ||
+    (distanceToDropoffM !== null && distanceToDropoffM <= maxCompleteRadiusM);
+
   const handleCompleteDelivery = async () => {
     if (!order) return;
     setSubmitting(true);
     setErrorMsg(null);
     try {
+      let latestCoords = driverCoords;
+      if (
+        maxCompleteRadiusM > 0 &&
+        typeof navigator !== "undefined" &&
+        "geolocation" in navigator
+      ) {
+        try {
+          const freshPos = await new Promise<GeolocationPosition>(
+            (resolve, reject) =>
+              navigator.geolocation.getCurrentPosition(resolve, reject, {
+                enableHighAccuracy: true,
+                maximumAge: 3000,
+                timeout: 6000,
+              })
+          );
+          latestCoords = {
+            lat: freshPos.coords.latitude,
+            lng: freshPos.coords.longitude,
+          };
+          setDriverCoords(latestCoords);
+        } catch {
+          // Gunakan koordinat terakhir dari watchPosition jika fresh GPS timeout
+        }
+      }
+
+      if (maxCompleteRadiusM > 0 && !latestCoords) {
+        throw new Error(
+          "Lokasi GPS Anda belum terdeteksi. Aktifkan izin lokasi HP lalu coba lagi."
+        );
+      }
+
       const fee = Number(order.delivery_fee ?? 0);
-      await completeDriverDelivery(order.id);
+      await completeDriverDelivery(order.id, latestCoords);
       setCompletedFee(fee);
       setOrder(null);
       await reloadDriver();
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal menyelesaikan pengantaran."
-      );
+      setErrorMsg(extractErrorMsg(err, "Gagal menyelesaikan pengantaran."));
     } finally {
       setSubmitting(false);
     }
@@ -479,21 +565,57 @@ export default function DriverActiveDeliveryPage() {
                 Pesanan Diambil &amp; Mulai Antar
               </button>
             ) : (
-              <button
-                type="button"
-                disabled={submitting || order.payment_status !== "paid"}
-                onClick={handleCompleteDelivery}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-success text-on-success py-gutter-md font-label text-label-lg cursor-pointer active:scale-95 transition-transform disabled:opacity-60"
-              >
-                {submitting ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="w-5 h-5" />
-                )}
-                {order.payment_status !== "paid"
-                  ? "Konfirmasi pembayaran dulu"
-                  : "Selesaikan Pengantaran"}
-              </button>
+              <div className="flex flex-col gap-gutter-sm">
+                {maxCompleteRadiusM > 0 ? (
+                  <div
+                    className={`rounded-xl px-gutter-md py-2.5 text-body-sm flex items-center justify-between gap-2 border ${
+                      distanceToDropoffM === null
+                        ? "bg-light-surface-container-low border-light-outline-variant text-light-on-surface-variant"
+                        : isWithinCompleteRadius
+                        ? "bg-success/10 border-success/30 text-success"
+                        : "bg-brand-gold/15 border-brand-gold/40 text-light-on-surface"
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <MapPin className="w-4 h-4 shrink-0" />
+                      {distanceToDropoffM === null
+                        ? "Mendeteksi jarak GPS ke pembeli..."
+                        : isWithinCompleteRadius
+                        ? `Sudah di lokasi pembeli (${distanceToDropoffM} m)`
+                        : `Jarak ke pembeli ${distanceToDropoffM} m · Dekati ≤ ${maxCompleteRadiusM} m`}
+                    </span>
+                    <span className="font-mono text-[11px] shrink-0">
+                      Max {maxCompleteRadiusM}m
+                    </span>
+                  </div>
+                ) : null}
+
+                <button
+                  type="button"
+                  disabled={
+                    submitting ||
+                    order.payment_status !== "paid" ||
+                    (maxCompleteRadiusM > 0 &&
+                      distanceToDropoffM !== null &&
+                      !isWithinCompleteRadius)
+                  }
+                  onClick={handleCompleteDelivery}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-success text-on-success py-gutter-md font-label text-label-lg cursor-pointer active:scale-95 transition-transform disabled:opacity-60"
+                >
+                  {submitting ? (
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-5 h-5" />
+                  )}
+                  {order.payment_status !== "paid"
+                    ? "Konfirmasi pembayaran dulu"
+                    : maxCompleteRadiusM > 0 &&
+                      distanceToDropoffM !== null &&
+                      !isWithinCompleteRadius
+                    ? `Dekati pembeli (≤ ${maxCompleteRadiusM} m)`
+                    : "Selesaikan Pengantaran"}
+                </button>
+              </div>
             )}
           </>
         )}

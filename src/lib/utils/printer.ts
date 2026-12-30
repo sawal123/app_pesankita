@@ -52,7 +52,7 @@ export const DEFAULT_PRINTER_SETTINGS: MerchantPrinterSettings = {
   autoPrint: false,
   copies: 1,
   showLogo: true,
-  footerNote: "Terima kasih sudah memesan!",
+  footerNote: "Terima Kasih sudah memesan melalui aplikasi Kita Pesan",
 };
 
 function getStorageKey(branchId: string): string {
@@ -94,6 +94,11 @@ export function loadMerchantPrinterSettings(
         parsed.copies <= 3
           ? parsed.copies
           : 1,
+      footerNote:
+        !parsed.footerNote ||
+        parsed.footerNote === "Terima kasih sudah memesan!"
+          ? DEFAULT_PRINTER_SETTINGS.footerNote
+          : parsed.footerNote,
     };
   } catch {
     return { ...DEFAULT_PRINTER_SETTINGS };
@@ -347,7 +352,7 @@ export function printReceiptBrowser(payload: ReceiptPrintPayload): boolean {
   <div class="divider"></div>
   <div class="row bold"><span>TOTAL</span><span>${payload.totalText}</span></div>
   <div class="divider"></div>
-  <div class="center" style="margin-top: 6px;">${payload.settings.footerNote || "Terima kasih sudah memesan!"}</div>
+  <div class="center" style="margin-top: 6px;">${payload.settings.footerNote || "Terima Kasih sudah memesan melalui aplikasi Kita Pesan"}</div>
   <script>
     window.onload = function() {
       window.print();

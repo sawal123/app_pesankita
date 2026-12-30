@@ -293,7 +293,7 @@ public class BluetoothPrinterHelper {
         // Footer (Center)
         String footerNote = payload.optString(
             "footerNote",
-            "Terima kasih sudah memesan!"
+            "Terima Kasih sudah memesan melalui aplikasi Kita Pesan"
         );
         if (!footerNote.isEmpty()) {
             out.write(new byte[] { 0x1B, 0x61, 0x01 });

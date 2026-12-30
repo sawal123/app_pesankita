@@ -120,6 +120,7 @@ export default function MerchantSettingsPage() {
   );
   const [showPairedList, setShowPairedList] = useState(false);
   const [testingPrint, setTestingPrint] = useState(false);
+  const [printerSaved, setPrinterSaved] = useState(false);
 
   // Password fields
   const [newPassword, setNewPassword] = useState("");
@@ -330,6 +331,8 @@ export default function MerchantSettingsPage() {
   const handleSavePrinter = (e: React.FormEvent) => {
     e.preventDefault();
     saveMerchantPrinterSettings(activeBranch.id, printerSettings);
+    setPrinterSaved(true);
+    window.setTimeout(() => setPrinterSaved(false), 2800);
     setFeedback({
       type: "success",
       text: `Pengaturan printer (${printerSettings.paperSize}) berhasil disimpan di perangkat ini.`,
@@ -973,10 +976,17 @@ export default function MerchantSettingsPage() {
                     footerNote: e.target.value,
                   }))
                 }
-                placeholder="Terima kasih sudah memesan!"
+                placeholder="Terima Kasih sudah memesan melalui aplikasi Kita Pesan"
                 className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-gutter-md py-2.5 font-body text-body-md focus:border-ink focus:outline-none"
               />
             </label>
+
+            {printerSaved ? (
+              <div className="rounded-xl bg-success/15 border border-success/30 text-success px-gutter-md py-2.5 flex items-center gap-2 font-label text-label-sm">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>Pengaturan printer berhasil disimpan!</span>
+              </div>
+            ) : null}
 
             <div className="grid grid-cols-2 gap-gutter-sm">
               <button
@@ -994,10 +1004,18 @@ export default function MerchantSettingsPage() {
               </button>
               <button
                 type="submit"
-                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-brand-gold text-on-brand-gold py-3 font-label text-label-md cursor-pointer"
+                className={`inline-flex items-center justify-center gap-1.5 rounded-full py-3 font-label text-label-md transition-colors active:scale-95 cursor-pointer ${
+                  printerSaved
+                    ? "bg-success text-on-success"
+                    : "bg-brand-gold text-on-brand-gold"
+                }`}
               >
-                <Save className="w-4 h-4" />
-                <span>Simpan</span>
+                {printerSaved ? (
+                  <CheckCircle2 className="w-4 h-4" />
+                ) : (
+                  <Save className="w-4 h-4" />
+                )}
+                <span>{printerSaved ? "Tersimpan!" : "Simpan"}</span>
               </button>
             </div>
           </form>

@@ -168,6 +168,7 @@ export interface PlatformSettings {
   offer_timeout_seconds?: number;
   max_consecutive_rejects?: number;
   reject_cooldown_minutes?: number;
+  driver_complete_radius_meters?: number;
 }
 
 export interface DriverWalletLog {

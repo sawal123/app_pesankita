@@ -379,9 +379,14 @@ export async function confirmOrderPayment(orderId: string): Promise<Order> {
   return data as Order;
 }
 
-export async function completeDriverDelivery(orderId: string): Promise<Order> {
+export async function completeDriverDelivery(
+  orderId: string,
+  coords?: { lat: number; lng: number } | null
+): Promise<Order> {
   const { data, error } = await supabase.rpc("complete_driver_delivery", {
     p_order_id: orderId,
+    p_driver_lat: coords?.lat ?? null,
+    p_driver_lng: coords?.lng ?? null,
   });
 
   if (error) throw error;

@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { TrendingUp, ShoppingBag, Store, Loader2, UtensilsCrossed } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { MerchantStateGate } from "@/components/merchant/MerchantStateGate";
+import { merchantError } from "@/lib/utils/merchant";
+import { useLiveRefresh } from "@/lib/store/use-live-refresh";
 import { useMerchantContext } from "@/lib/store/use-merchant-context";
 import {
   getMerchantReport,
@@ -30,33 +32,39 @@ export default function MerchantReportsPage() {
     completedCount: 0,
     topMenus: [],
   });
+  const [reportPeriod, setReportPeriod] = useState(period);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const loadVersion = useRef(0);
   const loadReport = useCallback(
-    async (silent = false) => {
+    async (silent = false, signal?: AbortSignal) => {
       if (!activeBranch) return;
+      const version = ++loadVersion.current;
       if (!silent) setLoading(true);
-      setErrorMsg(null);
       try {
         const data = await getMerchantReport(activeBranch.id, period);
+        if (signal?.aborted || version !== loadVersion.current) return;
+        setErrorMsg(null);
         setReport(data);
+        setReportPeriod(period);
       } catch (err) {
+        if (signal?.aborted || version !== loadVersion.current) return;
         setErrorMsg(
-          err instanceof Error ? err.message : "Gagal memuat laporan penjualan."
+          merchantError(err, "Gagal memuat laporan penjualan.")
         );
       } finally {
-        setLoading(false);
+        if (!signal?.aborted && version === loadVersion.current) setLoading(false);
       }
     },
     [activeBranch, period]
   );
 
-  useEffect(() => {
-    if (activeBranch) {
-      loadReport();
-    }
-  }, [activeBranch, loadReport]);
+  useLiveRefresh((signal) => loadReport(true, signal), {
+    key: activeBranch ? `${activeBranch.id}:${period}` : null,
+    privateTopic: activeBranch ? `merchant-branch-${activeBranch.id}` : undefined,
+    table: "orders", filter: `branch_id=eq.${activeBranch?.id}`, intervalMs: 15000,
+  });
 
   if (ctxLoading || ctxError || !user || !activeBranch || !activeMerchant) {
     return (
@@ -99,6 +107,7 @@ export default function MerchantReportsPage() {
         </div>
       </header>
 
+      <p className="px-page-margin pt-3 text-xs text-light-on-surface-variant">Pesanan selesai dan lunas, berdasarkan waktu selesai (WIB). Tidak termasuk ongkir. Penjualan menu terlaris ditampilkan sebelum diskon.</p>
       <main className="px-page-margin py-gutter-lg flex flex-col gap-gutter-xl">
         {errorMsg ? (
           <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
@@ -106,7 +115,7 @@ export default function MerchantReportsPage() {
           </div>
         ) : null}
 
-        {loading ? (
+        {loading || reportPeriod !== period ? (
           <div className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-xl flex items-center justify-center gap-2 text-light-on-surface-variant font-body text-body-sm">
             <Loader2 className="w-4 h-4 animate-spin" />
             <span>Menghitung laporan...</span>
@@ -115,7 +124,7 @@ export default function MerchantReportsPage() {
           <>
             <section className="rounded-xl bg-ink text-on-ink p-gutter-lg flex flex-col gap-gutter-sm">
               <span className="font-body text-body-sm text-on-ink/80">
-                Total Omzet Bersih
+                Penjualan setelah Diskon
               </span>
               <span className="font-headline text-display-lg-mobile text-on-ink tabular-nums">
                 {formatIDR(report.totalRevenue)}

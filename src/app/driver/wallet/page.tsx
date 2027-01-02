@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, ArrowDownLeft, Wallet, Loader2, X, ExternalLink } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
 import { Browser } from "@capacitor/browser";
@@ -8,6 +8,7 @@ import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { DriverStateGate } from "@/components/driver/DriverStateGate";
 import { useDriverContext } from "@/lib/store/use-driver-context";
+import { useLiveDriverRefresh } from "@/lib/store/use-live-driver-refresh";
 import {
   calculatePaymentMethodFee,
   createMidtransDriverTopup,
@@ -47,7 +48,6 @@ export default function DriverWalletPage() {
   const {
     user,
     driver,
-    setDriver,
     loading: ctxLoading,
     error: ctxError,
     reloadDriver,
@@ -63,11 +63,13 @@ export default function DriverWalletPage() {
   );
   const [selectedMethodId, setSelectedMethodId] = useState<string>("");
   const [minDeposit, setMinDeposit] = useState(0);
-  const [loadingLogs, setLoadingLogs] = useState(true);
+  const [loadingLogsState, setLoadingLogs] = useState(true);
+  const [walletOwnerId, setWalletOwnerId] = useState<string | undefined>();
   const [activeTab, setActiveTab] = useState<
     "transactions" | "withdraw" | "topup"
   >("transactions");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   const [modalType, setModalType] = useState<"topup" | "withdraw" | null>(null);
@@ -79,6 +81,9 @@ export default function DriverWalletPage() {
   const [accountHolder, setAccountHolder] = useState("");
   const [confirmAccountChecked, setConfirmAccountChecked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const walletRequestId = useRef(0);
+  const driverId = driver?.id;
+  const loadingLogs = loadingLogsState || walletOwnerId !== driverId;
 
   useEffect(() => {
     try {
@@ -102,20 +107,23 @@ export default function DriverWalletPage() {
   }, []);
 
   const loadLogs = useCallback(
-    async (silent = false) => {
-      if (!driver) return;
+    async (silent = false, signal?: AbortSignal) => {
+      if (!driverId) return;
+      const version = ++walletRequestId.current;
       if (!silent) setLoadingLogs(true);
-      setErrorMsg(null);
       try {
         const [logData, requestData, withdrawData, settings, methods] =
           await Promise.all([
-            getDriverWalletLogs(driver.id),
-            getDriverTopupRequests(driver.id),
-            getDriverWithdrawRequests(driver.id),
+            getDriverWalletLogs(driverId),
+            getDriverTopupRequests(driverId),
+            getDriverWithdrawRequests(driverId),
             getPublicPlatformSettings(),
             getActivePaymentMethods(),
           ]);
+        if (signal?.aborted || version !== walletRequestId.current) return;
+        setLoadError(null);
         setLogs(logData);
+        setWalletOwnerId(driverId);
         setTopupRequests(requestData);
         setWithdrawRequests(withdrawData);
         setMinDeposit(Number(settings.driver_min_deposit ?? 0));
@@ -126,21 +134,21 @@ export default function DriverWalletPage() {
           );
         }
       } catch (err) {
-        setErrorMsg(
+        if (signal?.aborted || version !== walletRequestId.current) return;
+        setLoadError(
           err instanceof Error ? err.message : "Gagal memuat riwayat dompet."
         );
       } finally {
-        setLoadingLogs(false);
+        if (!signal?.aborted && version === walletRequestId.current) setLoadingLogs(false);
       }
     },
-    [driver]
+    [driverId]
   );
 
-  useEffect(() => {
-    if (driver) {
-      loadLogs();
-    }
-  }, [driver, loadLogs]);
+  useLiveDriverRefresh(signal => loadLogs(true, signal), {
+    key: driverId ? `wallet-${driverId}` : null,
+    privateTopic: user?.id ? `driver-wallet-${user.id}` : undefined,
+  });
 
   const selectedMethod =
     paymentMethods.find((m) => m.id === selectedMethodId) ??
@@ -158,11 +166,15 @@ export default function DriverWalletPage() {
     if (!modalType || !driver) return;
 
     const amount = Number(amountInput);
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
       setErrorMsg("Masukkan nominal yang valid.");
       return;
     }
 
+    if (modalType === "topup" && !selectedMethod) {
+      setErrorMsg("Belum ada metode top-up yang aktif. Hubungi admin atau coba muat ulang.");
+      return;
+    }
     if (modalType === "topup" && selectedMethod) {
       if (amount < Number(selectedMethod.min_amount)) {
         setErrorMsg(
@@ -224,8 +236,7 @@ export default function DriverWalletPage() {
         ]
           .filter(Boolean)
           .join(" • ");
-        await requestDriverTopup(
-          driver.id,
+        const request = await requestDriverTopup(
           amount,
           autoNote || undefined,
           selectedMethod
@@ -233,7 +244,7 @@ export default function DriverWalletPage() {
         setInfoMsg(
           selectedMethod
             ? `Top-up via ${selectedMethod.name} (${formatIDR(
-                totalPayable
+                Number(request.total_payable ?? request.amount)
               )}) berhasil dicatat. Menunggu verifikasi admin.`
             : "Top-up berhasil dicatat. Saldo bertambah setelah admin memverifikasi transfer."
         );
@@ -346,9 +357,9 @@ export default function DriverWalletPage() {
       </header>
 
       <main className="px-page-margin py-gutter-lg flex flex-col gap-gutter-xl">
-        {errorMsg ? (
+        {errorMsg || loadError ? (
           <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
-            {errorMsg}
+            {errorMsg || loadError}
           </div>
         ) : null}
 

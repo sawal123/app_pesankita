@@ -10,6 +10,7 @@ import React, {
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase/client";
 import type { Profile } from "@/types/database";
+import { unregisterWebPush } from "@/lib/utils/web-push";
 
 interface AuthContextValue {
   user: User | null;
@@ -87,6 +88,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [fetchProfile]);
 
   const signOut = useCallback(async () => {
+    await supabase.rpc("end_native_location_session").then(()=>{},()=>{});
+    await unregisterWebPush().catch(err => console.error("Pembersihan langganan notifikasi tertunda:", err));
+    try {
+      const token = window.localStorage.getItem("kitapesan_fcm_token");
+      if (token) {
+        const { error } = await supabase.rpc("unregister_device_token", { p_token: token });
+        if (error) throw error;
+      }
+    } catch (err) { console.error("Pembersihan token perangkat tertunda:", err); }
+    const { Capacitor } = await import("@capacitor/core");
+    if (Capacitor.isNativePlatform()) {
+      const { PushNotifications } = await import("@capacitor/push-notifications");
+      await PushNotifications.unregister().catch(err => console.error("Pembersihan registrasi FCM tertunda:", err));
+    }
     await supabase.auth.signOut();
     setUser(null);
     setProfile(null);

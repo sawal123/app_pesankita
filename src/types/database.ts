@@ -50,6 +50,9 @@ export interface Driver {
   stnk_url: string | null;
   selfie_ktp_url: string | null;
   is_online: boolean;
+  has_active_order?: boolean;
+  location_updated_at?: string | null;
+  location_accuracy_m?: number | null;
   current_lat: number | null;
   current_lng: number | null;
   wallet_balance: number;

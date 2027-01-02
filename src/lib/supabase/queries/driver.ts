@@ -1,3 +1,4 @@
+import { freshLocation, type LocationFix } from "@/lib/utils/location";
 import { supabase } from "@/lib/supabase/client";
 import { haversineKm } from "@/lib/utils/distance";
 import { compressImageFile } from "@/lib/utils/image";
@@ -90,14 +91,13 @@ const DRIVER_PUBLIC_COLUMNS =
   "id, user_id, status, rejection_reason, vehicle_type, vehicle_brand, vehicle_year, plate_number, is_online, verified_at";
 
 export async function getMyDriverProfile(
-  userId: string
+  _userId: string
 ): Promise<Driver | null> {
-  const { data, error } = await supabase.rpc("get_my_driver_full", {
-    p_user_id: userId,
-  });
+  void _userId; // Ownership is derived from the authenticated session.
+  const { data, error } = await supabase.rpc("get_my_driver_state");
 
   if (error) throw error;
-  return data as Driver | null;
+  return data?.id ? data as Driver : null;
 }
 
 export async function uploadDriverDocument(
@@ -134,73 +134,25 @@ export async function registerOrResubmitDriver(input: {
   stnk_url?: string | null;
   selfie_ktp_url?: string | null;
 }): Promise<Driver> {
-  const { error: profileErr } = await supabase
-    .from("profiles")
-    .update({
-      full_name: input.full_name.trim(),
-      phone: input.phone.trim() || null,
-    })
-    .eq("id", input.user_id);
-
-  if (profileErr) throw profileErr;
-
-  const existing = await getMyDriverProfile(input.user_id);
-
-  if (existing) {
-    const { data, error } = await supabase
-      .from("drivers")
-      .update({
-        status: "pending",
-        rejection_reason: null,
-        address_domicile: input.address_domicile.trim(),
-        vehicle_type: input.vehicle_type,
-        vehicle_brand: input.vehicle_brand.trim(),
-        vehicle_year: input.vehicle_year,
-        plate_number: input.plate_number.trim().toUpperCase(),
-        ktp_url: input.ktp_url ?? existing.ktp_url,
-        sim_url: input.sim_url ?? existing.sim_url,
-        stnk_url: input.stnk_url ?? existing.stnk_url,
-        selfie_ktp_url: input.selfie_ktp_url ?? existing.selfie_ktp_url,
-      })
-      .eq("id", existing.id)
-      .select(DRIVER_PUBLIC_COLUMNS)
-      .single();
-
-    if (error) throw error;
-    return data as Driver;
-  }
-
-  const { data, error } = await supabase
-    .from("drivers")
-    .insert({
-      user_id: input.user_id,
-      status: "pending",
-      address_domicile: input.address_domicile.trim(),
-      vehicle_type: input.vehicle_type,
-      vehicle_brand: input.vehicle_brand.trim(),
-      vehicle_year: input.vehicle_year,
-      plate_number: input.plate_number.trim().toUpperCase(),
-      ktp_url: input.ktp_url || null,
-      sim_url: input.sim_url || null,
-      stnk_url: input.stnk_url || null,
-      selfie_ktp_url: input.selfie_ktp_url || null,
-    })
-    .select(DRIVER_PUBLIC_COLUMNS)
-    .single();
-
-  if (error) throw error;
+  const { data, error } = await supabase.rpc("submit_driver_application", {
+    p_full_name: input.full_name.trim(), p_phone: input.phone.trim(),
+    p_address_domicile: input.address_domicile.trim(), p_vehicle_type: input.vehicle_type,
+    p_vehicle_brand: input.vehicle_brand.trim(), p_vehicle_year: input.vehicle_year,
+    p_plate_number: input.plate_number.trim().toUpperCase(), p_ktp_url: input.ktp_url ?? null,
+    p_sim_url: input.sim_url ?? null, p_stnk_url: input.stnk_url ?? null, p_selfie_ktp_url: input.selfie_ktp_url ?? null,
+  });
+  if (error) throw new Error(error.message || "Pendaftaran belum dapat disimpan.");
   return data as Driver;
 }
 
 export async function toggleDriverOnline(
   driverId: string,
   isOnline: boolean,
-  coords?: { lat: number; lng: number }
+  coords?: LocationFix
 ): Promise<Driver> {
   const payload: Record<string, unknown> = { is_online: isOnline };
   if (coords) {
-    payload.current_lat = coords.lat;
-    payload.current_lng = coords.lng;
+    await updateMyDriverLocation(coords);
   }
 
   const { data, error } = await supabase
@@ -211,18 +163,13 @@ export async function toggleDriverOnline(
     .single();
 
   if (error) throw error;
-  return data as Driver;
+  return {...data,...(coords?{current_lat:coords.lat,current_lng:coords.lng,location_updated_at:new Date(coords.timestamp).toISOString(),location_accuracy_m:coords.accuracy}:{})} as Driver;
 }
 
-export async function updateMyDriverLocation(
-  lat: number,
-  lng: number
-): Promise<void> {
-  const { error } = await supabase.rpc("update_driver_location", {
-    p_lat: lat,
-    p_lng: lng,
-  });
-  if (error) throw error;
+export async function updateMyDriverLocation(fix:LocationFix,tracking=false):Promise<void> {
+  if(!freshLocation(fix,120000))throw new Error("GPS belum akurat atau sudah kedaluwarsa.");
+  const {error}=await supabase.rpc("update_driver_location",{p_lat:fix.lat,p_lng:fix.lng,p_accuracy_m:fix.accuracy,p_observed_at:new Date(fix.timestamp).toISOString(),p_tracking:tracking});
+  if(error)throw new Error(error.message || "GPS belum dapat dikirim.");
 }
 
 // ============================================================================
@@ -286,7 +233,7 @@ export async function getDriverActiveOrder(
     `
     )
     .eq("driver_id", driverId)
-    .in("status", ["cooking", "ready", "delivering"])
+    .in("status", ["pending", "cooking", "ready", "delivering"])
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -359,12 +306,9 @@ export async function respondDriverOffer(
 }
 
 export async function startOrderDelivery(orderId: string): Promise<Order> {
-  const { data, error } = await supabase
-    .from("orders")
-    .update({ status: "delivering" })
-    .eq("id", orderId)
-    .select("*")
-    .single();
+  const { data, error } = await supabase.rpc("start_driver_delivery", {
+    p_order_id: orderId,
+  });
 
   if (error) throw error;
   return data as Order;
@@ -381,8 +325,9 @@ export async function confirmOrderPayment(orderId: string): Promise<Order> {
 
 export async function completeDriverDelivery(
   orderId: string,
-  coords?: { lat: number; lng: number } | null
+  coords?: LocationFix | null
 ): Promise<Order> {
+  if(coords)await updateMyDriverLocation(coords,true);
   const { data, error } = await supabase.rpc("complete_driver_delivery", {
     p_order_id: orderId,
     p_driver_lat: coords?.lat ?? null,
@@ -433,7 +378,7 @@ export async function getActivePaymentMethods(): Promise<
     .order("sort_order", { ascending: true })
     .order("created_at", { ascending: true });
 
-  if (error) return [];
+  if (error) throw new Error(error.message || "Metode pembayaran belum dapat dimuat.");
   return (data ?? []) as PaymentMethodMaster[];
 }
 
@@ -450,28 +395,13 @@ export function calculatePaymentMethodFee(
 }
 
 export async function requestDriverTopup(
-  driverId: string,
   amount: number,
   note?: string,
   paymentMethod?: PaymentMethodMaster | null
 ): Promise<DriverTopupRequest> {
-  const feeAmount = paymentMethod
-    ? calculatePaymentMethodFee(amount, paymentMethod)
-    : 0;
-  const totalPayable = amount + feeAmount;
-
-  const { data, error } = await supabase
-    .from("driver_topup_requests")
-    .insert({
-      driver_id: driverId,
-      amount,
-      note: note?.trim() || null,
-      payment_method_id: paymentMethod?.id ?? null,
-      fee_amount: feeAmount,
-      total_payable: totalPayable,
-    })
-    .select("*")
-    .single();
+  const { data, error } = await supabase.rpc("request_driver_manual_topup", {
+    p_amount: amount, p_payment_method_id: paymentMethod?.id ?? null, p_note: note?.trim() || null,
+  });
 
   if (error) throw new Error(error.message || "Gagal mengirim pengajuan top-up.");
   return data as DriverTopupRequest;
@@ -494,12 +424,21 @@ export async function createMidtransDriverTopup(input: {
   note?: string;
   finishUrl?: string;
 }): Promise<MidtransTopupResponse> {
+  const storageKey = "kitapesan_pending_topup";
+  const fingerprint = JSON.stringify([input.amount, input.paymentMethodId, input.note ?? ""]);
+  let requestKey: string = crypto.randomUUID();
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "null") as { fingerprint: string; key: string } | null;
+    if (saved?.fingerprint === fingerprint) requestKey = saved.key;
+    else sessionStorage.setItem(storageKey, JSON.stringify({ fingerprint, key: requestKey }));
+  } catch { /* Browser storage dapat dinonaktifkan; kunci tetap berlaku untuk request ini. */ }
   const { data, error } = await supabase.functions.invoke(
     "midtrans-create-topup",
     {
       body: {
         amount: input.amount,
         payment_method_id: input.paymentMethodId,
+        request_key: requestKey,
         note: input.note?.trim() || undefined,
         finish_url: input.finishUrl,
       },
@@ -511,7 +450,8 @@ export async function createMidtransDriverTopup(input: {
     const ctx = (error as { context?: Response }).context;
     if (ctx && typeof ctx.json === "function") {
       try {
-        const body = (await ctx.json()) as { error?: string };
+        const body = (await ctx.json()) as { error?: string; retry_with_new_key?: boolean };
+        if (body.retry_with_new_key) sessionStorage.removeItem(storageKey);
         if (body?.error) message = body.error;
       } catch {
         // abaikan
@@ -524,6 +464,7 @@ export async function createMidtransDriverTopup(input: {
   if (!res?.redirect_url) {
     throw new Error(res?.error || "URL pembayaran Midtrans tidak tersedia.");
   }
+  try { sessionStorage.removeItem(storageKey); } catch { /* abaikan */ }
   return res;
 }
 
@@ -537,7 +478,7 @@ export async function getDriverWithdrawRequests(
     .order("created_at", { ascending: false })
     .limit(10);
 
-  if (error) return [];
+  if (error) throw new Error(error.message || "Riwayat penarikan belum dapat dimuat.");
   return (data ?? []) as DriverWithdrawRequest[];
 }
 
@@ -560,18 +501,4 @@ export async function requestDriverWithdraw(input: {
     throw new Error(error.message || "Gagal mengajukan penarikan saldo.");
   }
   return data as DriverWithdrawRequest;
-}
-
-export async function withdrawDriverBalance(
-  amount: number,
-  description?: string
-): Promise<number> {
-  const { data, error } = await supabase.rpc("driver_wallet_transaction", {
-    p_type: "withdraw",
-    p_amount: amount,
-    p_description: description ?? null,
-  });
-
-  if (error) throw error;
-  return Number(data ?? 0);
 }

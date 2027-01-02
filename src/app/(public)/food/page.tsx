@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   MapPin,
@@ -22,6 +22,7 @@ import {
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { HeroSlider } from "@/components/customer/HeroSlider";
+import { useLiveRefresh } from "@/lib/store/use-live-refresh";
 import { useAuth } from "@/lib/store/auth-context";
 import { useCart } from "@/lib/store/cart-context";
 import {
@@ -31,6 +32,7 @@ import {
   type PublicMerchant,
 } from "@/lib/supabase/queries/customer";
 import { formatIDR } from "@/lib/utils/format";
+import { validCoordinates } from "@/lib/utils/location";
 import { haversineKm } from "@/lib/utils/distance";
 import type {
   HeroSlide,
@@ -48,7 +50,11 @@ interface FlatMenuItem {
   merchant: PublicMerchant;
 }
 
-export default function HomePage() {
+export default function FoodPage() {
+  const {user}=useAuth();
+  return <HomePage key={user?.id??"guest"}/>;
+}
+function HomePage() {
   const { user } = useAuth();
   const { totalCount, subtotal, branch: cartBranch, addItem } = useCart();
 
@@ -63,17 +69,20 @@ export default function HomePage() {
   const [favorites, setFavorites] = useState<Record<string, boolean>>({});
   const [shuffleOffset, setShuffleOffset] = useState(0);
 
+  const loadVersion=useRef(0);
   const loadCatalog = useCallback(async () => {
+    const version=++loadVersion.current;
     try {
       const [mData, addrData, heroData] = await Promise.all([
         getPublicMerchants(),
         user ? getSavedAddresses(user.id) : Promise.resolve([]),
         getActiveHeroSlides().catch(() => [] as HeroSlide[]),
       ]);
+      if(version!==loadVersion.current)return;
       setMerchants(mData);
       setHeroSlides(heroData);
       setDefaultAddress(
-        addrData.find((a) => a.is_default) ?? addrData[0] ?? null
+        addrData.filter(address=>validCoordinates(address.lat,address.lng)).find((a) => a.is_default) ?? addrData.find(address=>validCoordinates(address.lat,address.lng)) ?? null
       );
     } catch (err) {
       console.error("Gagal memuat katalog beranda:", err);
@@ -82,9 +91,7 @@ export default function HomePage() {
     }
   }, [user]);
 
-  useEffect(() => {
-    loadCatalog();
-  }, [loadCatalog]);
+  useLiveRefresh(()=>loadCatalog(),{key:`catalog-${user?.id??"guest"}`,intervalMs:30000});
 
   const flatMenus = useMemo<FlatMenuItem[]>(() => {
     const list: FlatMenuItem[] = [];

@@ -1,11 +1,14 @@
 "use client";
 
+import Image from "next/image";
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Camera, Loader2, Plus, Save } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { MerchantStateGate } from "@/components/merchant/MerchantStateGate";
+import { validateMenu, merchantError } from "@/lib/utils/merchant";
+import { useMountedCheck } from "@/lib/store/use-mounted-check";
 import { useMerchantContext } from "@/lib/store/use-merchant-context";
 import {
   createMenu,
@@ -17,6 +20,7 @@ import {
 
 export default function NewMenuPage() {
   const router = useRouter();
+  const isMounted = useMountedCheck();
   const {
     user,
     loading: ctxLoading,
@@ -25,6 +29,8 @@ export default function NewMenuPage() {
     activeBranch,
     reloadMerchants,
   } = useMerchantContext();
+
+  const merchantId = activeMerchant?.id;
 
   const [categoryOptions, setCategoryOptions] = useState<string[]>(
     DEFAULT_MENU_CATEGORIES
@@ -44,20 +50,20 @@ export default function NewMenuPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!activeMerchant) return;
+    if (!merchantId) return;
     let active = true;
-    getMerchantCategories(activeMerchant.id)
+    getMerchantCategories(merchantId)
       .then((list) => {
         if (!active || list.length === 0) return;
         const names = list.map((c) => c.name);
         setCategoryOptions(names);
         setCategory((prev) => (names.includes(prev) ? prev : names[0]));
       })
-      .catch(() => {});
+      .catch((err) => { if (active) setErrorMsg(merchantError(err, "Gagal memuat kategori.")); });
     return () => {
       active = false;
     };
-  }, [activeMerchant]);
+  }, [merchantId]);
 
   const handleQuickAddCategory = async () => {
     if (!activeMerchant || !newCatInput.trim()) return;
@@ -77,7 +83,7 @@ export default function NewMenuPage() {
       setAddingCat(false);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Gagal menambah kategori."
+        merchantError(err, "Gagal menambah kategori.")
       );
     } finally {
       setSavingCat(false);
@@ -103,11 +109,13 @@ export default function NewMenuPage() {
     if (!activeBranch) return;
 
     const numericPrice = Number(price);
-    if (!Number.isFinite(numericPrice) || numericPrice < 0) {
-      setErrorMsg("Masukkan harga yang valid.");
+    if (!price.trim() || !Number.isSafeInteger(numericPrice) || numericPrice < 0) {
+      setErrorMsg("Isi harga dalam rupiah utuh, minimal Rp0.");
       return;
     }
 
+    try { validateMenu({ name, category, price: numericPrice }); }
+    catch (err) { setErrorMsg(merchantError(err, "Data menu tidak valid.")); return; }
     setSubmitting(true);
     setErrorMsg(null);
     try {
@@ -116,6 +124,7 @@ export default function NewMenuPage() {
         imageUrl = await uploadMenuImage(activeBranch.id, photoFile);
       }
 
+      if (!isMounted()) return;
       await createMenu({
         branch_id: activeBranch.id,
         name,
@@ -126,10 +135,10 @@ export default function NewMenuPage() {
         is_available: isAvailable,
       });
 
-      router.push("/merchant/menus");
+      if (isMounted()) router.push("/merchant/menus");
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Gagal menyimpan menu baru."
+        merchantError(err, "Gagal menyimpan menu baru.")
       );
       setSubmitting(false);
     }
@@ -181,7 +190,7 @@ export default function NewMenuPage() {
             />
             {previewUrl ? (
               <div className="w-full flex flex-col items-center gap-gutter-sm">
-                <img
+                <Image width={400} height={176}
                   src={previewUrl}
                   alt="Preview menu"
                   className="w-full h-44 object-cover rounded-lg"

@@ -9,14 +9,16 @@
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
 const PHOTON_URL = "https://photon.komoot.io/api/";
 // Geocoding API v4: didukung Maps Demo Key (gratis, 100 req/hari) maupun key berbayar.
 const GOOGLE_URL = "https://geocode.googleapis.com/v4/geocode/address/";
-const GOOGLE_FIELD_MASK = "results.location,results.granularity,results.formattedAddress";
+const GOOGLE_FIELD_MASK =
+  "results.location,results.granularity,results.formattedAddress";
 const HOUSE_NUMBER_RE = /\b(?:no|nomor)\s*\d+[a-z]?\b/i;
 const PROVIDER_TIMEOUT_MS = 5000;
 const BIAS_DEGREES = 0.05;
@@ -59,7 +61,11 @@ interface GoogleGeocodeResponse {
   }>;
 }
 
-const PRECISION_RANK: Record<Precision, number> = { house: 3, street: 2, area: 1 };
+const PRECISION_RANK: Record<Precision, number> = {
+  house: 3,
+  street: 2,
+  area: 1,
+};
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -86,22 +92,32 @@ function photonPrecision(props: PhotonFeature["properties"]): Precision {
 
 function formatPhotonAddress(props: PhotonFeature["properties"]): string {
   const street = props.name || props.street;
-  const firstLine = [street, props.housenumber ? `No. ${props.housenumber}` : null]
+  const firstLine = [
+    street,
+    props.housenumber ? `No. ${props.housenumber}` : null,
+  ]
     .filter(Boolean)
     .join(" ");
-  const parts = [firstLine, props.district, props.city || props.county, props.state].filter(
-    Boolean
-  );
+  const parts = [
+    firstLine,
+    props.district,
+    props.city || props.county,
+    props.state,
+  ].filter(Boolean);
   return Array.from(new Set(parts)).join(", ");
 }
 
 function googlePrecision(granularity: string | undefined): Precision {
-  if (granularity === "ROOFTOP" || granularity === "RANGE_INTERPOLATED") return "house";
+  if (granularity === "ROOFTOP" || granularity === "RANGE_INTERPOLATED")
+    return "house";
   if (granularity === "GEOMETRIC_CENTER") return "street";
   return "area";
 }
 
-async function searchPhoton(query: string, bias: Bias | null): Promise<GeoResult | null> {
+async function searchPhoton(
+  query: string,
+  bias: Bias | null,
+): Promise<GeoResult | null> {
   const params = new URLSearchParams({ q: query, limit: "5" });
   if (bias) {
     params.set("lat", String(bias.lat));
@@ -130,7 +146,10 @@ async function searchPhoton(query: string, bias: Bias | null): Promise<GeoResult
         provider: "photon",
       };
       if (candidate.address.length === 0) continue;
-      if (!best || PRECISION_RANK[candidate.precision] > PRECISION_RANK[best.precision]) {
+      if (
+        !best ||
+        PRECISION_RANK[candidate.precision] > PRECISION_RANK[best.precision]
+      ) {
         best = candidate;
       }
     }
@@ -143,7 +162,7 @@ async function searchPhoton(query: string, bias: Bias | null): Promise<GeoResult
 async function searchGoogle(
   query: string,
   bias: Bias | null,
-  apiKey: string
+  apiKey: string,
 ): Promise<GeoResult | null> {
   const params = new URLSearchParams({
     key: apiKey,
@@ -153,17 +172,32 @@ async function searchGoogle(
 
   if (bias) {
     const round = (value: number) => Number(value.toFixed(4));
-    params.set("locationBias.rectangle.low.latitude", String(round(bias.lat - BIAS_DEGREES)));
-    params.set("locationBias.rectangle.low.longitude", String(round(bias.lng - BIAS_DEGREES)));
-    params.set("locationBias.rectangle.high.latitude", String(round(bias.lat + BIAS_DEGREES)));
-    params.set("locationBias.rectangle.high.longitude", String(round(bias.lng + BIAS_DEGREES)));
+    params.set(
+      "locationBias.rectangle.low.latitude",
+      String(round(bias.lat - BIAS_DEGREES)),
+    );
+    params.set(
+      "locationBias.rectangle.low.longitude",
+      String(round(bias.lng - BIAS_DEGREES)),
+    );
+    params.set(
+      "locationBias.rectangle.high.latitude",
+      String(round(bias.lat + BIAS_DEGREES)),
+    );
+    params.set(
+      "locationBias.rectangle.high.longitude",
+      String(round(bias.lng + BIAS_DEGREES)),
+    );
   }
 
   try {
-    const res = await fetch(`${GOOGLE_URL}${encodeURIComponent(query)}?${params}`, {
-      headers: { "X-Goog-FieldMask": GOOGLE_FIELD_MASK },
-      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-    });
+    const res = await fetch(
+      `${GOOGLE_URL}${encodeURIComponent(query)}?${params}`,
+      {
+        headers: { "X-Goog-FieldMask": GOOGLE_FIELD_MASK },
+        signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+      },
+    );
     if (!res.ok) return null;
 
     const data = (await res.json()) as GoogleGeocodeResponse;
@@ -202,9 +236,9 @@ async function readCache(queryKey: string): Promise<GeoResult | null> {
   try {
     const res = await fetch(
       `${Deno.env.get("SUPABASE_URL")}/rest/v1/geocode_cache?query_key=eq.${encodeURIComponent(
-        queryKey
-      )}&select=lat,lng,address,precision,provider&limit=1`,
-      { headers, signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) }
+        queryKey,
+      )}&created_at=gte.${encodeURIComponent(new Date(Date.now() - 30 * 86400000).toISOString())}&select=lat,lng,address,precision,provider&limit=1`,
+      { headers, signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) },
     );
     if (!res.ok) return null;
 
@@ -224,7 +258,11 @@ async function readCache(queryKey: string): Promise<GeoResult | null> {
   }
 }
 
-async function writeCache(queryKey: string, queryText: string, result: GeoResult): Promise<void> {
+async function writeCache(
+  queryKey: string,
+  queryText: string,
+  result: GeoResult,
+): Promise<void> {
   const headers = adminHeaders();
   if (!headers) return;
 
@@ -240,6 +278,7 @@ async function writeCache(queryKey: string, queryText: string, result: GeoResult
         address: result.address,
         precision: result.precision,
         provider: result.provider,
+        created_at: new Date().toISOString(),
       }),
       signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     });
@@ -248,55 +287,138 @@ async function writeCache(queryKey: string, queryText: string, result: GeoResult
   }
 }
 
-Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
-  }
-  if (req.method !== "POST") {
-    return json({ error: "method_not_allowed" }, 405);
-  }
+function validCoords(lat: unknown, lng: unknown): lat is number {
+  return (
+    typeof lat === "number" &&
+    typeof lng === "number" &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lng) <= 180
+  );
+}
 
-  let body: { query?: string; lat?: number; lng?: number };
+async function reserve(token: string, kind: string): Promise<boolean> {
+  const headers = adminHeaders();
+  if (!headers) throw new Error("not_configured");
+  const response = await fetch(
+    `${Deno.env.get("SUPABASE_URL")}/rest/v1/rpc/reserve_geocode_request`,
+    {
+      method: "POST",
+      headers: { ...headers, Authorization: token },
+      body: JSON.stringify({ p_kind: kind }),
+      signal: AbortSignal.timeout(5000),
+    },
+  );
+  if (!response.ok) throw new Error("quota_unavailable");
+  return (await response.json()) === true;
+}
+
+async function reversePhoton(bias: Bias): Promise<GeoResult | null> {
   try {
-    body = (await req.json()) as { query?: string; lat?: number; lng?: number };
+    const response = await fetch(
+      `https://photon.komoot.io/reverse?lat=${bias.lat}&lon=${bias.lng}&limit=1`,
+      { signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) },
+    );
+    if (!response.ok) return null;
+    const data = (await response.json()) as { features?: PhotonFeature[] };
+    const feature = data.features?.[0];
+    if (!feature) return null;
+    return {
+      lat: bias.lat,
+      lng: bias.lng,
+      address: formatPhotonAddress(feature.properties),
+      precision: photonPrecision(feature.properties),
+      provider: "photon",
+    };
+  } catch {
+    return null;
+  }
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS")
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  const headers = adminHeaders();
+  if (!headers) return json({ error: "not_configured" }, 503);
+  const token = req.headers.get("Authorization") ?? "";
+  if (!token.startsWith("Bearer ") || token.length > 8192)
+    return json({ error: "unauthorized" }, 401);
+  try {
+    const auth = await fetch(`${Deno.env.get("SUPABASE_URL")}/auth/v1/user`, {
+      headers: { ...headers, Authorization: token },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!auth.ok || !((await auth.json()) as { id?: string }).id)
+      return json({ error: "unauthorized" }, 401);
+  } catch {
+    return json({ error: "auth_unavailable" }, 503);
+  }
+  let body: { query?: unknown; lat?: unknown; lng?: unknown; mode?: unknown };
+  try {
+    const raw = await req.text();
+    if (raw.length > 4096) return json({ error: "invalid_body" }, 400);
+    body = JSON.parse(raw);
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      return json({ error: "invalid_body" }, 400);
   } catch {
     return json({ error: "invalid_body" }, 400);
   }
-
-  const query = (body.query ?? "").trim();
-  if (query.length < 3 || query.length > 200) {
+  const reverse = body.mode === "reverse";
+  const query = typeof body.query === "string" ? body.query.trim() : "";
+  if (!reverse && (query.length < 3 || query.length > 200))
     return json({ error: "invalid_query" }, 400);
-  }
-
-  const bias: Bias | null =
-    typeof body.lat === "number" && typeof body.lng === "number"
-      ? { lat: body.lat, lng: body.lng }
-      : null;
-
-  const queryKey = normalizeQuery(query);
-  const cached = await readCache(queryKey);
-  if (cached) {
-    return json({ ...cached, cached: true });
-  }
-
-  const needsHouseNumber = HOUSE_NUMBER_RE.test(queryKey);
-
-  let best = await searchPhoton(query, bias);
-
-  if (needsHouseNumber && best?.precision !== "house") {
-    const apiKey = Deno.env.get("GOOGLE_MAPS_API_KEY");
-    if (apiKey) {
-      const google = await searchGoogle(query, bias, apiKey);
-      if (google && (!best || PRECISION_RANK[google.precision] > PRECISION_RANK[best.precision])) {
-        best = google;
+  if (
+    (body.lat !== undefined || body.lng !== undefined || reverse) &&
+    !validCoords(body.lat, body.lng)
+  )
+    return json({ error: "invalid_coordinates" }, 400);
+  const bias: Bias | null = validCoords(body.lat, body.lng)
+    ? { lat: body.lat as number, lng: body.lng as number }
+    : null;
+  try {
+    if (!(await reserve(token, reverse ? "reverse" : "search")))
+      return new Response(JSON.stringify({ error: "rate_limited" }), {
+        status: 429,
+        headers: {
+          ...CORS_HEADERS,
+          "Content-Type": "application/json",
+          "Retry-After": "60",
+        },
+      });
+    const queryKey =
+      reverse && bias
+        ? `v2:reverse:${bias.lat.toFixed(4)}:${bias.lng.toFixed(4)}`
+        : `v2:search:${normalizeQuery(query)}:${bias ? `${bias.lat.toFixed(3)}:${bias.lng.toFixed(3)}` : "unbiased"}`;
+    const cached = await readCache(queryKey);
+    if (cached && validCoords(cached.lat, cached.lng))
+      return json({ ...cached, cached: true });
+    let best =
+      reverse && bias
+        ? await reversePhoton(bias)
+        : await searchPhoton(query, bias);
+    if (
+      !reverse &&
+      HOUSE_NUMBER_RE.test(normalizeQuery(query)) &&
+      best?.precision !== "house"
+    ) {
+      const apiKey = Deno.env.get("GOOGLE_MAPS_API_KEY");
+      if (apiKey && (await reserve(token, "google"))) {
+        const google = await searchGoogle(query, bias, apiKey);
+        if (
+          google &&
+          (!best ||
+            PRECISION_RANK[google.precision] > PRECISION_RANK[best.precision])
+        )
+          best = google;
       }
     }
+    if (!best || !validCoords(best.lat, best.lng) || !best.address)
+      return json({ error: "not_found" }, 404);
+    await writeCache(queryKey, reverse ? "Titik peta" : query, best);
+    return json({ ...best, cached: false });
+  } catch {
+    return json({ error: "temporarily_unavailable" }, 503);
   }
-
-  if (!best) {
-    return json({ error: "not_found" }, 404);
-  }
-
-  await writeCache(queryKey, query, best);
-  return json({ ...best, cached: false });
 });

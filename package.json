@@ -7,6 +7,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "check:edge": "npx --yes deno@2.9.10 check --node-modules-dir=none supabase/functions/geocode/index.ts supabase/functions/driver-location/index.ts supabase/functions/midtrans-create-topup/index.ts supabase/functions/midtrans-webhook/index.ts supabase/functions/reconcile-midtrans-topups/index.ts supabase/functions/send-push-notification/index.ts",
+    "test:push": "npx --yes deno@2.9.10 test --node-modules-dir=none --allow-env supabase/functions/_tests/push-worker.test.ts",
     "cap:sync": "npm run build && npx cap sync android"
   },
   "dependencies": {
@@ -25,6 +28,7 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^8.7.1",
+    "@electric-sql/pglite": "^0.6.4",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",

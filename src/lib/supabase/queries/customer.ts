@@ -1,3 +1,4 @@
+import { validCoordinates, type LocationFix } from "@/lib/utils/location";
 import { supabase } from "@/lib/supabase/client";
 import type {
   HeroSlide,
@@ -220,117 +221,25 @@ export async function getSavedAddresses(
 }
 
 export async function createSavedAddress(input: {
-  user_id: string;
-  label: string;
-  address_text: string;
-  landmark?: string;
-  lat: number;
-  lng: number;
-  is_default?: boolean;
+  user_id:string;label:string;address_text:string;landmark?:string;lat:number;lng:number;is_default?:boolean;
 }): Promise<SavedAddress> {
-  const { data, error } = await supabase
-    .from("saved_addresses")
-    .insert({
-      user_id: input.user_id,
-      label: input.label.trim(),
-      address_text: input.address_text.trim(),
-      landmark: input.landmark?.trim() || null,
-      lat: input.lat,
-      lng: input.lng,
-      is_default: input.is_default ?? false,
-    })
-    .select("*")
-    .single();
-
-  if (error) throw mapPostgrestError(error);
-
-  if (input.is_default) {
-    await supabase
-      .from("saved_addresses")
-      .update({ is_default: false })
-      .eq("user_id", input.user_id)
-      .neq("id", data.id);
-  }
-
-  return data as SavedAddress;
+  return saveAddress(null,input);
+}
+async function saveAddress(id:string|null,input:{label:string;address_text:string;landmark?:string|null;lat:number;lng:number;is_default?:boolean}):Promise<SavedAddress> {
+  if(!validCoordinates(input.lat,input.lng))throw new Error("Titik lokasi tidak valid.");
+  const {data,error}=await supabase.rpc("save_my_address",{p_id:id,p_label:input.label,p_address:input.address_text,p_landmark:input.landmark??null,p_lat:input.lat,p_lng:input.lng,p_default:input.is_default??false});
+  if(error)throw mapPostgrestError(error);return data as SavedAddress;
+}
+export async function setDefaultSavedAddress(_userId:string,addressId:string):Promise<void> {
+  const {error}=await supabase.rpc("set_my_default_address",{p_id:addressId});if(error)throw mapPostgrestError(error);
+}
+export async function updateSavedAddress(_userId:string,addressId:string,input:{label:string;address_text:string;landmark?:string|null;lat:number;lng:number;is_default?:boolean}):Promise<SavedAddress> {
+  return saveAddress(addressId,input);
+}
+export async function deleteSavedAddress(_userId:string,addressId:string):Promise<void> {
+  const {error}=await supabase.rpc("delete_my_address",{p_id:addressId});if(error)throw mapPostgrestError(error);
 }
 
-export async function setDefaultSavedAddress(
-  userId: string,
-  addressId: string
-): Promise<void> {
-  await supabase
-    .from("saved_addresses")
-    .update({ is_default: false })
-    .eq("user_id", userId);
-
-  const { error } = await supabase
-    .from("saved_addresses")
-    .update({ is_default: true })
-    .eq("id", addressId)
-    .eq("user_id", userId);
-
-  if (error) throw error;
-}
-
-export async function updateSavedAddress(
-  userId: string,
-  addressId: string,
-  input: {
-    label: string;
-    address_text: string;
-    landmark?: string | null;
-    lat: number;
-    lng: number;
-    is_default?: boolean;
-  }
-): Promise<SavedAddress> {
-  if (input.is_default) {
-    await supabase
-      .from("saved_addresses")
-      .update({ is_default: false })
-      .eq("user_id", userId);
-  }
-
-  const { data, error } = await supabase
-    .from("saved_addresses")
-    .update({
-      label: input.label.trim(),
-      address_text: input.address_text.trim(),
-      landmark: input.landmark?.trim() || null,
-      lat: input.lat,
-      lng: input.lng,
-      ...(input.is_default !== undefined ? { is_default: input.is_default } : {}),
-    })
-    .eq("id", addressId)
-    .eq("user_id", userId)
-    .select("*")
-    .single();
-
-  if (error) throw error;
-  return data as SavedAddress;
-}
-
-export async function deleteSavedAddress(
-  userId: string,
-  addressId: string
-): Promise<void> {
-  const { data, error } = await supabase
-    .from("saved_addresses")
-    .delete()
-    .eq("id", addressId)
-    .eq("user_id", userId)
-    .select("id");
-
-  if (error) throw mapPostgrestError(error);
-  if (!data || data.length === 0) {
-    throw new Error("Alamat tidak ditemukan atau sudah dihapus.");
-  }
-}
-
-// ============================================================================
-// ORDERS & CHECKOUT
-// ============================================================================
 export async function createCustomerOrder(input: {
   branch_id: string;
   dropoff_address: string;
@@ -445,16 +354,16 @@ export async function getCustomerOrderById(
 
 export async function getOrderDriverLocation(
   orderId: string
-): Promise<{ lat: number; lng: number } | null> {
+): Promise<LocationFix | null> {
   const { data, error } = await supabase.rpc("get_order_driver_location", {
     p_order_id: orderId,
   });
 
   if (error) throw error;
   if (!data || typeof data !== "object") return null;
-  const raw = data as { lat?: unknown; lng?: unknown };
-  if (typeof raw.lat !== "number" || typeof raw.lng !== "number") return null;
-  return { lat: raw.lat, lng: raw.lng };
+  const raw = data as {lat:number;lng:number;accuracy:number;ts:number};
+  if (!validCoordinates(raw.lat,raw.lng) || !Number.isFinite(raw.ts) || !Number.isFinite(raw.accuracy)) return null;
+  return {lat:raw.lat,lng:raw.lng,accuracy:raw.accuracy,timestamp:raw.ts};
 }
 
 export async function cancelCustomerOrder(

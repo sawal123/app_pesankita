@@ -1,82 +1,43 @@
-# Edge Function: `geocode`
+# Edge Function geocode
 
-Geocoding hybrid untuk alamat Indonesia. Dipakai agar alamat + nomor rumah bisa
-langsung menuju titik koordinat tanpa membakar kuota Google.
+Pencarian dan reverse lokasi harus melewati sesi Supabase Auth aktif. Handler
+memvalidasi token melalui Auth API; gateway memakai verify_jwt=false sesuai
+supabase/config.jsonc. Token anon/publishable key saja tidak dianggap sesi pengguna.
 
-## Alur
+- Search: Photon dahulu, Google hanya untuk nomor rumah yang belum ditemukan.
+- Reverse: Photon, dengan koordinat hasil tetap memakai pin yang dipilih pengguna.
+- Cache v2 menyertakan teks, bias lokasi, dan jenis pencarian, maksimal 30 hari.
+- Kuota atomik melalui reserve_geocode_request: search/reverse masing-masing
+  20/menit/akun dan 200/menit/aplikasi; Google 10/hari/akun dan 100/hari/aplikasi.
+- Tidak memakai autocomplete Nominatim publik. Saat provider gagal, pin manual
+  tetap dapat dipakai dengan alamat yang diisi dan dikonfirmasi pengguna.
 
-1. **Cache** (`public.geocode_cache`) dicek lebih dulu.
-2. **Photon** (gratis, OpenStreetMap) dijadikan sumber utama.
-3. **Google Geocoding** hanya dipanggil jika **dua-duanya** benar:
-   - query memuat nomor rumah (`no 98`, `nomor 12b`, dst), dan
-   - Photon belum menemukan titik level rumah.
-4. Hasil terbaik disimpan ke cache, jadi alamat yang sama berikutnya gratis.
+## Request
 
-Tanpa `GOOGLE_MAPS_API_KEY`, function tetap jalan memakai Photon saja.
-
-## Kontrak
-
-`POST /functions/v1/geocode`
+POST dengan Authorization: Bearer <access token pengguna>.
 
 ```json
-{ "query": "Jl. Laksana No.98, Medan", "lat": 3.5952, "lng": 98.6712 }
+{"query":"Jalan Mawar No 1","lat":-6.2,"lng":106.8}
 ```
-
-`lat`/`lng` opsional, dipakai sebagai bias pencarian Photon.
-
-Respons sukses:
 
 ```json
-{
-  "lat": 3.5954,
-  "lng": 98.67155,
-  "address": "Jl. Laksana No.98, Medan, Sumatera Utara, Indonesia",
-  "precision": "house",
-  "provider": "google",
-  "cached": false
-}
+{"mode":"reverse","lat":-6.201,"lng":106.801}
 ```
 
-`precision`: `house` (level rumah), `street` (tengah jalan), `area` (kelurahan/kota).
-Gunakan `precision` untuk memberi tahu pengguna apakah pin perlu digeser.
+Response: lat, lng, address, precision (house/street/area), provider, dan cached.
+Error: 400 input tidak valid, 401 sesi tidak valid, 404 hasil tidak ditemukan,
+429 batas permintaan, 503 layanan/otorisasi/kuota belum tersedia. Kegagalan database
+kuota tidak boleh meneruskan permintaan ke provider.
 
-Error: `400 invalid_query` / `invalid_body`, `404 not_found`, `405 method_not_allowed`.
+## Penerapan
 
-## Setup
+Terapkan migrasi hingga 0039 terlebih dahulu. SUPABASE_URL dan
+SUPABASE_SERVICE_ROLE_KEY tersedia sebagai environment Edge bawaan.
+GOOGLE_MAPS_API_KEY yang sudah ada bersifat opsional; tanpa key, hanya Photon.
+Deploy ulang fungsi geocode setelah migrasi; jangan menaruh key Google di frontend.
+Ikuti docs/PRODUCTION_HARDENING.md untuk urutan rilis lengkap, termasuk 0040 dan
+fungsi driver-location untuk GPS Android. Tidak memerlukan domain baru.
 
-```bash
-# 1. Terapkan migrasi cache
-npx supabase db push
-
-# 2. Isi API key Google (opsional; tanpa ini hanya Photon yang dipakai)
-npx supabase secrets set GOOGLE_MAPS_API_KEY=AIza...
-
-# 3. Deploy
-npx supabase functions deploy geocode
-```
-
-`SUPABASE_URL` dan `SUPABASE_SERVICE_ROLE_KEY` diisi otomatis oleh Supabase.
-
-Uji lokal:
-
-```bash
-npx supabase functions serve geocode --env-file supabase/functions/.env
-```
-
-## Catatan biaya & API key
-
-Function memakai **Geocoding API v4** (`https://geocode.googleapis.com/v4/...`) karena
-versi ini yang didukung **Maps Demo Key**.
-
-Dua pilihan key:
-
-1. **Maps Demo Key** — gratis, tanpa billing, 100 request/hari per API. Wajib akun
-   Gmail pribadi; untuk uji coba. Ambil di https://developers.google.com/maps/demo-key
-2. **API key berbayar** — 10.000 request/bulan gratis, lalu $5 per 1.000 (SKU Essentials).
-   Akun billing Indonesia butuh prepayment satu kali IDR 500.000 (masuk saldo, refundable).
-
-Karena function hanya memanggil Google saat nomor rumah diminta dan Photon gagal,
-pemakaian normal untuk 1–100 pengguna seharusnya tetap di dalam kuota gratis.
-
-Tabel `geocode_cache` mengaktifkan RLS tanpa policy, sehingga hanya `service_role`
-(yaitu function ini) yang bisa membaca/menulis. Client tidak perlu akses langsung.
+Kuota internal aplikasi bukan jaminan biaya/billing provider. Atur batas pada
+akun Google dan verifikasi kebijakan layanan provider sebelum rilis. Uji dengan
+npm test dan npm run check:edge; uji hosted terpisah tetap diperlukan.

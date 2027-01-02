@@ -1,5 +1,6 @@
 "use client";
 
+import { validCoordinates } from "@/lib/utils/location";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import {
@@ -116,8 +117,10 @@ export default function AdminMerchantsPage() {
   const [createBannerPreview, setCreateBannerPreview] = useState<string | null>(null);
   const [bName, setBName] = useState("Pusat");
   const [bPhone, setBPhone] = useState("");
+  const [addressEditVersion,setAddressEditVersion]=useState(0);
   const [bAddress, setBAddress] = useState("");
   const [bDistrict, setBDistrict] = useState("");
+  const [bPinConfirmed,setBPinConfirmed]=useState(false);
   const [bLat, setBLat] = useState(-6.2607);
   const [bLng, setBLng] = useState(106.8131);
   const [bOpen, setBOpen] = useState("08:00");
@@ -166,6 +169,7 @@ export default function AdminMerchantsPage() {
       setBPhone("");
       setBAddress("");
       setBDistrict("");
+      setBPinConfirmed(false);
       setBLat(-6.2607);
       setBLng(106.8131);
       setBOpen("08:00");
@@ -284,6 +288,7 @@ export default function AdminMerchantsPage() {
     setSubmitting(true);
     setModalError(null);
     try {
+      if(!bPinConfirmed || !validCoordinates(bLat,bLng))throw new Error("Konfirmasikan lokasi cabang pada peta terlebih dahulu.");
       let resolvedOwnerId = ownerId || user?.id;
       let newAccountCreds: {
         merchantName: string;
@@ -378,6 +383,7 @@ export default function AdminMerchantsPage() {
     setSubmitting(true);
     setModalError(null);
     try {
+      if(!bPinConfirmed || !validCoordinates(bLat,bLng))throw new Error("Konfirmasikan lokasi cabang pada peta terlebih dahulu.");
       await createBranch({
         merchant_id: branchTarget.id,
         branch_name: bName.trim(),
@@ -505,9 +511,6 @@ export default function AdminMerchantsPage() {
   );
   const safePage = Math.min(currentPage, totalPages);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, statusFilter, pageSize]);
 
   const paginatedMerchants = useMemo(() => {
     const start = (safePage - 1) * pageSize;
@@ -609,7 +612,7 @@ export default function AdminMerchantsPage() {
               <input
                 type="search"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {setSearchQuery(e.target.value);setCurrentPage(1);}}
                 placeholder="Cari nama warung, cabang, alamat, atau kecamatan..."
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-500/30"
               />
@@ -626,7 +629,7 @@ export default function AdminMerchantsPage() {
                 <button
                   key={tab.key}
                   type="button"
-                  onClick={() => setStatusFilter(tab.key)}
+                  onClick={() => {setStatusFilter(tab.key);setCurrentPage(1);}}
                   className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                     statusFilter === tab.key
                       ? "bg-slate-900 text-white"
@@ -644,7 +647,7 @@ export default function AdminMerchantsPage() {
               <span>Tampil:</span>
               <select
                 value={pageSize}
-                onChange={(e) => setPageSize(Number(e.target.value))}
+                onChange={(e) => {setPageSize(Number(e.target.value));setCurrentPage(1);}}
                 className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-semibold text-slate-800"
               >
                 <option value={6}>6</option>
@@ -1410,12 +1413,12 @@ export default function AdminMerchantsPage() {
               <span className="text-xs font-semibold text-slate-700">
                 Lokasi Cabang di Peta (Cari Alamat / Geser Pin)
               </span>
-              <MapPicker
+              <MapPicker editVersion={addressEditVersion}
                 lat={bLat}
                 lng={bLng}
                 address={bAddress}
                 onChange={(loc) => {
-                  setBLat(loc.lat);
+                  setBPinConfirmed(true);setBLat(loc.lat);
                   setBLng(loc.lng);
                   setBAddress(loc.address);
                 }}
@@ -1430,7 +1433,7 @@ export default function AdminMerchantsPage() {
                 type="text"
                 required
                 value={bAddress}
-                onChange={(e) => setBAddress(e.target.value)}
+                onChange={(e) => {setBAddress(e.target.value);setBPinConfirmed(false);setAddressEditVersion(version=>version+1);}}
                 placeholder="Ketik alamat atau pilih titik dari peta di atas..."
                 className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
               />
@@ -1551,12 +1554,12 @@ export default function AdminMerchantsPage() {
               <span className="text-xs font-semibold text-slate-700">
                 Lokasi Cabang di Peta (Cari Alamat / Geser Pin)
               </span>
-              <MapPicker
+              <MapPicker editVersion={addressEditVersion}
                 lat={bLat}
                 lng={bLng}
                 address={bAddress}
                 onChange={(loc) => {
-                  setBLat(loc.lat);
+                  setBPinConfirmed(true);setBLat(loc.lat);
                   setBLng(loc.lng);
                   setBAddress(loc.address);
                 }}
@@ -1571,7 +1574,7 @@ export default function AdminMerchantsPage() {
                 type="text"
                 required
                 value={bAddress}
-                onChange={(e) => setBAddress(e.target.value)}
+                onChange={(e) => {setBAddress(e.target.value);setBPinConfirmed(false);setAddressEditVersion(version=>version+1);}}
                 placeholder="Ketik alamat atau pilih titik dari peta di atas..."
                 className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
               />

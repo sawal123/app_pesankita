@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import Image from "next/image";
+import React, { useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import {
   ArrowLeft,
   Camera,
@@ -28,6 +30,8 @@ import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { MerchantStateGate } from "@/components/merchant/MerchantStateGate";
 import { useAuth } from "@/lib/store/auth-context";
+import { validCoordinates } from "@/lib/utils/location";
+import { merchantError } from "@/lib/utils/merchant";
 import { useMerchantContext } from "@/lib/store/use-merchant-context";
 import { supabase } from "@/lib/supabase/client";
 import {
@@ -49,6 +53,8 @@ import {
   type PrinterConnectionType,
   type PrinterPaperSize,
 } from "@/lib/utils/printer";
+
+const MapPicker = dynamic(() => import("@/components/maps/MapPicker").then((m) => m.MapPicker), { ssr: false });
 
 type SettingsSection = "menu" | "profile" | "address" | "printer" | "password";
 
@@ -97,23 +103,28 @@ export default function MerchantSettingsPage() {
   } | null>(null);
 
   // Merchant profile fields
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [logoUrl, setLogoUrl] = useState("");
-  const [bannerUrl, setBannerUrl] = useState("");
+  const [name, setName] = useState(activeMerchant?.name ?? "");
+  const [description, setDescription] = useState(activeMerchant?.description ?? "");
+  const [logoUrl, setLogoUrl] = useState(activeMerchant?.logo_url ?? "");
+  const [bannerUrl, setBannerUrl] = useState(activeMerchant?.banner_url ?? "");
 
   // Active branch fields
-  const [branchName, setBranchName] = useState("");
-  const [phoneWa, setPhoneWa] = useState("");
-  const [addressText, setAddressText] = useState("");
-  const [district, setDistrict] = useState("");
-  const [openTime, setOpenTime] = useState("08:00");
-  const [closeTime, setCloseTime] = useState("22:00");
-  const [isOpen, setIsOpen] = useState(true);
+  const [branchName, setBranchName] = useState(activeBranch?.branch_name ?? "");
+  const [phoneWa, setPhoneWa] = useState(activeBranch?.phone_wa ?? "");
+  const [addressEditVersion,setAddressEditVersion]=useState(0);
+  const [addressText, setAddressText] = useState(activeBranch?.address_text ?? "");
+  const [district, setDistrict] = useState(activeBranch?.district ?? "");
+  const [openTime, setOpenTime] = useState(activeBranch?.open_time ?? "08:00");
+  const [closeTime, setCloseTime] = useState(activeBranch?.close_time ?? "22:00");
+  const [isOpen, setIsOpen] = useState(activeBranch?.is_open ?? false);
+
+  const [pinConfirmed,setPinConfirmed]=useState(true);
+  const [lat, setLat] = useState(Number(activeBranch?.lat ?? -6.2));
+  const [lng, setLng] = useState(Number(activeBranch?.lng ?? 106.8));
 
   // Printer fields
   const [printerSettings, setPrinterSettings] =
-    useState<MerchantPrinterSettings>(DEFAULT_PRINTER_SETTINGS);
+    useState<MerchantPrinterSettings>(() => activeBranch ? loadMerchantPrinterSettings(activeBranch.id) : DEFAULT_PRINTER_SETTINGS);
   const [scanningBt, setScanningBt] = useState(false);
   const [pairedDevices, setPairedDevices] = useState<BluetoothPrinterDevice[]>(
     []
@@ -127,28 +138,6 @@ export default function MerchantSettingsPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
-
-  useEffect(() => {
-    if (activeMerchant) {
-      setName(activeMerchant.name);
-      setDescription(activeMerchant.description ?? "");
-      setLogoUrl(activeMerchant.logo_url ?? "");
-      setBannerUrl(activeMerchant.banner_url ?? "");
-    }
-  }, [activeMerchant]);
-
-  useEffect(() => {
-    if (activeBranch) {
-      setBranchName(activeBranch.branch_name);
-      setPhoneWa(activeBranch.phone_wa);
-      setAddressText(activeBranch.address_text);
-      setDistrict(activeBranch.district ?? "");
-      setOpenTime(activeBranch.open_time);
-      setCloseTime(activeBranch.close_time);
-      setIsOpen(activeBranch.is_open);
-      setPrinterSettings(loadMerchantPrinterSettings(activeBranch.id));
-    }
-  }, [activeBranch]);
 
   if (ctxLoading || ctxError || !user || !activeBranch || !activeMerchant) {
     return (
@@ -201,7 +190,7 @@ export default function MerchantSettingsPage() {
     } catch (err) {
       setFeedback({
         type: "error",
-        text: err instanceof Error ? err.message : "Gagal mengunggah gambar.",
+        text: merchantError(err, "Gagal mengunggah gambar."),
       });
     } finally {
       if (kind === "banner") setUploadingBanner(false);
@@ -214,6 +203,7 @@ export default function MerchantSettingsPage() {
     setSaving(true);
     setFeedback(null);
     try {
+      if (!name.trim()) throw new Error("Nama warung wajib diisi.");
       await updateMyMerchantProfile(activeMerchant.id, {
         name: name.trim(),
         description: description.trim() || null,
@@ -227,9 +217,7 @@ export default function MerchantSettingsPage() {
       setFeedback({
         type: "error",
         text:
-          err instanceof Error
-            ? err.message
-            : "Gagal menyimpan profil warung.",
+          merchantError(err, "Gagal menyimpan profil warung."),
       });
     } finally {
       setSaving(false);
@@ -241,7 +229,11 @@ export default function MerchantSettingsPage() {
     setSaving(true);
     setFeedback(null);
     try {
+      if(!pinConfirmed || !validCoordinates(lat,lng))throw new Error("Konfirmasikan titik pengambilan yang sesuai alamat.");
+      if (!branchName.trim() || !addressText.trim()) throw new Error("Nama dan alamat cabang wajib diisi.");
+      if (!/^\+?[0-9]{8,15}$/.test(phoneWa.trim())) throw new Error("Isi nomor WhatsApp yang valid, misalnya 628123456789.");
       await updateMyBranchProfile(activeBranch.id, {
+        lat, lng,
         branch_name: branchName.trim(),
         phone_wa: phoneWa.trim(),
         address_text: addressText.trim(),
@@ -259,9 +251,7 @@ export default function MerchantSettingsPage() {
       setFeedback({
         type: "error",
         text:
-          err instanceof Error
-            ? err.message
-            : "Gagal menyimpan pengaturan cabang.",
+          merchantError(err, "Gagal menyimpan pengaturan cabang."),
       });
     } finally {
       setSaving(false);
@@ -303,7 +293,7 @@ export default function MerchantSettingsPage() {
     } catch (err) {
       // Abaikan jika user membatalkan dialog pilihan perangkat
       const msg =
-        err instanceof Error ? err.message : "Gagal memindai printer.";
+        merchantError(err, "Gagal memindai printer.");
       if (!msg.toLowerCase().includes("cancel")) {
         setFeedback({ type: "error", text: msg });
       }
@@ -392,9 +382,7 @@ export default function MerchantSettingsPage() {
       setFeedback({
         type: "error",
         text:
-          err instanceof Error
-            ? err.message
-            : "Gagal mengganti kata sandi.",
+          merchantError(err, "Gagal mengganti kata sandi."),
       });
     } finally {
       setSavingPassword(false);
@@ -489,7 +477,7 @@ export default function MerchantSettingsPage() {
             {/* Ringkasan Warung */}
             <section className="rounded-2xl bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex items-center gap-gutter-md">
               {logoUrl ? (
-                <img
+                <Image width={56} height={56}
                   src={logoUrl}
                   alt={activeMerchant.name}
                   className="w-14 h-14 rounded-2xl object-cover border border-light-outline-variant shrink-0"
@@ -1031,7 +1019,7 @@ export default function MerchantSettingsPage() {
           >
             <div className="relative rounded-xl overflow-hidden bg-light-surface-container border border-light-outline-variant h-40">
               {bannerUrl ? (
-                <img
+                <Image width={400} height={160}
                   src={bannerUrl}
                   alt="Banner warung"
                   className="w-full h-full object-cover"
@@ -1065,7 +1053,7 @@ export default function MerchantSettingsPage() {
             <div className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md">
               <div className="flex items-center gap-gutter-md">
                 {logoUrl ? (
-                  <img
+                  <Image width={56} height={56}
                     src={logoUrl}
                     alt="Logo warung"
                     className="w-14 h-14 rounded-full object-cover border border-light-outline-variant"
@@ -1220,11 +1208,18 @@ export default function MerchantSettingsPage() {
                 rows={2}
                 required
                 value={addressText}
-                onChange={(e) => setAddressText(e.target.value)}
+                onChange={(e) => {setAddressText(e.target.value);setPinConfirmed(false);setAddressEditVersion(version=>version+1);}}
                 className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-gutter-md py-2.5 font-body text-body-md"
               />
             </label>
 
+            <div className="flex flex-col gap-2">
+              <span className="font-label text-label-md">Titik pengambilan driver</span>
+              <MapPicker editVersion={addressEditVersion} lat={lat} lng={lng} address={addressText} onChange={(location) => {
+                setPinConfirmed(true);setLat(location.lat); setLng(location.lng); setAddressText(location.address);
+              }} />
+              <p className="text-xs text-light-on-surface-variant">Pastikan pin berada di lokasi warung. Alamat dan koordinat disimpan bersamaan.</p>
+            </div>
             <div className="grid grid-cols-3 gap-gutter-sm">
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">Area</span>
@@ -1238,7 +1233,8 @@ export default function MerchantSettingsPage() {
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">Jam Buka</span>
                 <input
-                  type="text"
+                  type="time"
+                  required
                   value={openTime}
                   onChange={(e) => setOpenTime(e.target.value)}
                   className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-gutter-md py-2.5 font-body text-body-md"
@@ -1247,7 +1243,8 @@ export default function MerchantSettingsPage() {
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-md">Jam Tutup</span>
                 <input
-                  type="text"
+                  type="time"
+                  required
                   value={closeTime}
                   onChange={(e) => setCloseTime(e.target.value)}
                   className="rounded-xl bg-light-surface-container-low border border-light-outline-variant px-gutter-md py-2.5 font-body text-body-md"

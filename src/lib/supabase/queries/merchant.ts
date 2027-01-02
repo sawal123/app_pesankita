@@ -1,4 +1,5 @@
 import { supabase } from "@/lib/supabase/client";
+import { imageExtension, validateMenu, validatePromo } from "@/lib/utils/merchant";
 import { compressImage } from "@/lib/utils/image";
 import type {
   Menu,
@@ -52,15 +53,8 @@ export interface MerchantReportData {
   topMenus: { name: string; sold: number; revenue: number }[];
 }
 
-export async function getOwnerMerchants(
-  ownerId: string
-): Promise<MerchantWithBranches[]> {
-  const { data, error } = await supabase
-    .from("merchants")
-    .select("*, merchant_branches(*)")
-    .eq("owner_id", ownerId)
-    .order("created_at", { ascending: true });
-
+export async function getOwnerMerchants(): Promise<MerchantWithBranches[]> {
+  const { data, error } = await supabase.rpc("merchant_get_context");
   if (error) throw error;
   return (data ?? []) as MerchantWithBranches[];
 }
@@ -69,7 +63,7 @@ export async function toggleBranchOpen(branchId: string, isOpen: boolean) {
   const { error } = await supabase
     .from("merchant_branches")
     .update({ is_open: isOpen })
-    .eq("id", branchId);
+    .eq("id", branchId).select("id").single();
 
   if (error) throw error;
 }
@@ -98,6 +92,8 @@ export async function updateMyBranchProfile(
       MerchantBranch,
       | "branch_name"
       | "phone_wa"
+      | "lat"
+      | "lng"
       | "address_text"
       | "district"
       | "open_time"
@@ -122,14 +118,15 @@ export async function uploadMerchantAsset(
   merchantId: string,
   kind: "banner" | "logo"
 ): Promise<string> {
+  imageExtension(file.type);
   const compressed = await compressImage(file, 500, 1440);
-  const path = `merchants/${merchantId}/${kind}-${Date.now()}.jpg`;
+  const path = `merchants/${merchantId}/${kind}-${crypto.randomUUID()}.${imageExtension(compressed.type)}`;
 
   const { error: uploadError } = await supabase.storage
     .from("menu-images")
     .upload(path, compressed, {
-      contentType: "image/jpeg",
-      upsert: true,
+      contentType: compressed.type,
+      upsert: false,
     });
 
   if (uploadError) throw uploadError;
@@ -138,23 +135,8 @@ export async function uploadMerchantAsset(
   return data.publicUrl;
 }
 
-export async function getMerchantOrders(
-  branchId: string
-): Promise<MerchantOrderRow[]> {
-  const { data, error } = await supabase
-    .from("orders")
-    .select(
-      `
-      *,
-      order_items(*),
-      customer:profiles!orders_customer_id_fkey(full_name, phone),
-      driver:drivers(id, plate_number, vehicle_brand, profiles(full_name, phone))
-    `
-    )
-    .eq("branch_id", branchId)
-    .order("created_at", { ascending: false })
-    .limit(50);
-
+export async function getMerchantOrders(branchId: string): Promise<MerchantOrderRow[]> {
+  const { data, error } = await supabase.rpc("merchant_get_orders", { p_branch_id: branchId, p_history_limit: 50 });
   if (error) throw error;
   return (data ?? []) as MerchantOrderRow[];
 }
@@ -164,67 +146,19 @@ export async function updateMerchantOrderStatus(
   status: "cooking" | "ready" | "cancelled",
   cancelReason?: string
 ) {
-  const payload: Record<string, unknown> = { status };
-  if (status === "cancelled") {
-    payload.cancel_reason = cancelReason || "Dibatalkan oleh warung";
-  }
-
-  const { error } = await supabase
-    .from("orders")
-    .update(payload)
-    .eq("id", orderId);
+  const { error } = await supabase.rpc("update_merchant_order_status", {
+    p_order_id: orderId,
+    p_status: status,
+    p_cancel_reason: cancelReason ?? null,
+  });
 
   if (error) throw error;
 }
 
-export async function getMerchantTodayStats(
-  branchId: string
-): Promise<MerchantTodayStats> {
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
-  const yesterdayStart = new Date(todayStart);
-  yesterdayStart.setDate(yesterdayStart.getDate() - 1);
-
-  const { data, error } = await supabase
-    .from("orders")
-    .select("id, subtotal_amount, status, created_at")
-    .eq("branch_id", branchId)
-    .gte("created_at", yesterdayStart.toISOString());
-
+export async function getMerchantTodayStats(branchId: string): Promise<MerchantTodayStats> {
+  const { data, error } = await supabase.rpc("merchant_get_dashboard_stats", { p_branch_id: branchId });
   if (error) throw error;
-  const rows = data ?? [];
-
-  const todayRows = rows.filter(
-    (r) => new Date(r.created_at) >= todayStart
-  );
-  const yesterdayRows = rows.filter(
-    (r) => new Date(r.created_at) < todayStart
-  );
-
-  const todaySales = todayRows
-    .filter((r) => r.status !== "cancelled")
-    .reduce((sum, r) => sum + Number(r.subtotal_amount ?? 0), 0);
-
-  const yesterdaySales = yesterdayRows
-    .filter((r) => r.status !== "cancelled")
-    .reduce((sum, r) => sum + Number(r.subtotal_amount ?? 0), 0);
-
-  const growthPercent =
-    yesterdaySales > 0
-      ? Math.round(((todaySales - yesterdaySales) / yesterdaySales) * 100)
-      : null;
-
-  return {
-    todaySales,
-    yesterdaySales,
-    growthPercent,
-    todayOrderCount: todayRows.length,
-    activeOrderCount: todayRows.filter((r) =>
-      ["pending", "cooking", "ready"].includes(r.status)
-    ).length,
-    completedTodayCount: todayRows.filter((r) => r.status === "completed")
-      .length,
-  };
+  return data as MerchantTodayStats;
 }
 
 export async function getBranchMenus(branchId: string): Promise<Menu[]> {
@@ -238,41 +172,22 @@ export async function getBranchMenus(branchId: string): Promise<Menu[]> {
   return (data ?? []) as Menu[];
 }
 
-export async function getMenuById(menuId: string): Promise<Menu | null> {
+export async function getMenuById(menuId: string, branchId: string): Promise<Menu | null> {
   const { data, error } = await supabase
     .from("menus")
     .select("*")
     .eq("id", menuId)
+    .eq("branch_id", branchId)
     .maybeSingle();
 
   if (error) throw error;
   return (data as Menu | null) ?? null;
 }
 
-export async function getBranchMenuSoldCounts(
-  branchId: string
-): Promise<Record<string, number>> {
-  const { data, error } = await supabase
-    .from("orders")
-    .select("order_items(menu_id, quantity)")
-    .eq("branch_id", branchId)
-    .eq("status", "completed");
-
+export async function getBranchMenuSoldCounts(branchId: string): Promise<Record<string, number>> {
+  const { data, error } = await supabase.rpc("merchant_get_menu_sold_counts", { p_branch_id: branchId });
   if (error) throw error;
-
-  const counts: Record<string, number> = {};
-  for (const order of data ?? []) {
-    const items =
-      (order as {
-        order_items?: { menu_id: string | null; quantity: number }[];
-      }).order_items ?? [];
-    for (const item of items) {
-      if (!item.menu_id) continue;
-      counts[item.menu_id] =
-        (counts[item.menu_id] ?? 0) + Number(item.quantity ?? 0);
-    }
-  }
-  return counts;
+  return (data ?? {}) as Record<string, number>;
 }
 
 export async function createMenu(input: {
@@ -284,6 +199,7 @@ export async function createMenu(input: {
   image_url?: string | null;
   is_available?: boolean;
 }): Promise<Menu> {
+  validateMenu(input);
   const { data, error } = await supabase
     .from("menus")
     .insert({
@@ -304,6 +220,7 @@ export async function createMenu(input: {
 
 export async function updateMenu(
   menuId: string,
+  branchId: string,
   payload: Partial<
     Pick<
       Menu,
@@ -311,10 +228,12 @@ export async function updateMenu(
     >
   >
 ): Promise<Menu> {
+  validateMenu(payload);
   const { data, error } = await supabase
     .from("menus")
     .update(payload)
     .eq("id", menuId)
+    .eq("branch_id", branchId)
     .select("*")
     .single();
 
@@ -322,8 +241,9 @@ export async function updateMenu(
   return data as Menu;
 }
 
-export async function deleteMenu(menuId: string) {
-  const { error } = await supabase.from("menus").delete().eq("id", menuId);
+export async function deleteMenu(menuId: string, branchId: string) {
+  const { error } = await supabase.from("menus").delete().eq("id", menuId)
+    .eq("branch_id", branchId).select("id").single();
   if (error) throw error;
 }
 
@@ -331,14 +251,15 @@ export async function uploadMenuImage(
   branchId: string,
   file: File
 ): Promise<string> {
+  imageExtension(file.type);
   const compressed = await compressImage(file, 500, 1280);
-  const path = `branches/${branchId}/menu-${Date.now()}.jpg`;
+  const path = `branches/${branchId}/menu-${crypto.randomUUID()}.${imageExtension(compressed.type)}`;
 
   const { error: uploadError } = await supabase.storage
     .from("menu-images")
     .upload(path, compressed, {
-      contentType: "image/jpeg",
-      upsert: true,
+      contentType: compressed.type,
+      upsert: false,
     });
 
   if (uploadError) throw uploadError;
@@ -369,6 +290,7 @@ export async function createMerchantPromo(input: {
   min_order_amount: number;
   is_active?: boolean;
 }): Promise<MerchantPromo> {
+  validatePromo(input);
   const { data, error } = await supabase
     .from("merchant_promos")
     .insert({
@@ -401,6 +323,7 @@ export async function updateMerchantPromo(
     >
   >
 ): Promise<MerchantPromo> {
+  validatePromo(payload);
   const { data, error } = await supabase
     .from("merchant_promos")
     .update(payload)
@@ -416,85 +339,15 @@ export async function deleteMerchantPromo(promoId: string) {
   const { error } = await supabase
     .from("merchant_promos")
     .delete()
-    .eq("id", promoId);
+    .eq("id", promoId).select("id").single();
 
   if (error) throw error;
 }
 
-export async function getMerchantReport(
-  branchId: string,
-  period: "hari" | "minggu" | "bulan"
-): Promise<MerchantReportData> {
-  const now = new Date();
-  const days = period === "hari" ? 1 : period === "minggu" ? 7 : 30;
-  const currentStart = new Date(now);
-  currentStart.setHours(0, 0, 0, 0);
-  if (days > 1) {
-    currentStart.setDate(currentStart.getDate() - (days - 1));
-  }
-  const prevStart = new Date(currentStart);
-  prevStart.setDate(prevStart.getDate() - days);
-
-  const { data, error } = await supabase
-    .from("orders")
-    .select("id, subtotal_amount, status, created_at, order_items(*)")
-    .eq("branch_id", branchId)
-    .gte("created_at", prevStart.toISOString());
-
+export async function getMerchantReport(branchId: string, period: "hari" | "minggu" | "bulan"): Promise<MerchantReportData> {
+  const { data, error } = await supabase.rpc("merchant_get_report", { p_branch_id: branchId, p_period: period });
   if (error) throw error;
-  const rows = (data ?? []) as (Order & { order_items: OrderItem[] })[];
-
-  const currentRows = rows.filter(
-    (r) =>
-      new Date(r.created_at) >= currentStart && r.status !== "cancelled"
-  );
-  const prevRows = rows.filter(
-    (r) =>
-      new Date(r.created_at) < currentStart && r.status !== "cancelled"
-  );
-
-  const totalRevenue = currentRows.reduce(
-    (sum, r) => sum + Number(r.subtotal_amount ?? 0),
-    0
-  );
-  const prevRevenue = prevRows.reduce(
-    (sum, r) => sum + Number(r.subtotal_amount ?? 0),
-    0
-  );
-  const growthPercent =
-    prevRevenue > 0
-      ? Math.round(((totalRevenue - prevRevenue) / prevRevenue) * 100)
-      : null;
-
-  const menuMap = new Map<
-    string,
-    { name: string; sold: number; revenue: number }
-  >();
-
-  for (const row of currentRows) {
-    for (const item of row.order_items ?? []) {
-      const existing = menuMap.get(item.menu_name_snapshot) ?? {
-        name: item.menu_name_snapshot,
-        sold: 0,
-        revenue: 0,
-      };
-      existing.sold += item.quantity;
-      existing.revenue += item.quantity * Number(item.unit_price_snapshot);
-      menuMap.set(item.menu_name_snapshot, existing);
-    }
-  }
-
-  const topMenus = Array.from(menuMap.values())
-    .sort((a, b) => b.sold - a.sold)
-    .slice(0, 5);
-
-  return {
-    totalRevenue,
-    prevRevenue,
-    growthPercent,
-    completedCount: currentRows.filter((r) => r.status === "completed").length,
-    topMenus,
-  };
+  return data as MerchantReportData;
 }
 
 // ============================================================================
@@ -543,44 +396,14 @@ export async function createMerchantCategory(
   return data as MerchantCategory;
 }
 
-export async function updateMerchantCategory(
-  categoryId: string,
-  newName: string,
-  options?: { oldName?: string; branchIds?: string[] }
-): Promise<MerchantCategory> {
+export async function updateMerchantCategory(categoryId: string, newName: string): Promise<MerchantCategory> {
   const cleanName = newName.trim();
-  if (!cleanName) {
-    throw new Error("Nama kategori tidak boleh kosong.");
-  }
-
-  const { data, error } = await supabase
-    .from("merchant_categories")
-    .update({ name: cleanName })
-    .eq("id", categoryId)
-    .select("*")
-    .single();
-
+  if (!cleanName) throw new Error("Nama kategori tidak boleh kosong.");
+  const { data, error } = await supabase.rpc("rename_merchant_category", { p_category_id: categoryId, p_name: cleanName });
   if (error) {
-    if (error.code === "23505") {
-      throw new Error(`Kategori "${cleanName}" sudah ada.`);
-    }
+    if (error.code === "23505") throw new Error(`Kategori "${cleanName}" sudah ada.`);
     throw error;
   }
-
-  // Sinkronkan nama kategori pada menu yang sudah ada jika berubah
-  if (
-    options?.oldName &&
-    options.oldName !== cleanName &&
-    options.branchIds &&
-    options.branchIds.length > 0
-  ) {
-    await supabase
-      .from("menus")
-      .update({ category: cleanName })
-      .in("branch_id", options.branchIds)
-      .eq("category", options.oldName);
-  }
-
   return data as MerchantCategory;
 }
 
@@ -588,6 +411,6 @@ export async function deleteMerchantCategory(categoryId: string): Promise<void> 
   const { error } = await supabase
     .from("merchant_categories")
     .delete()
-    .eq("id", categoryId);
+    .eq("id", categoryId).select("id").single();
   if (error) throw error;
 }

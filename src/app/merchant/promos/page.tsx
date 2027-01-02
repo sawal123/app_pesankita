@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { Tag, Plus, Pencil, Trash2, Loader2, X, Save } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { MerchantStateGate } from "@/components/merchant/MerchantStateGate";
+import { merchantError } from "@/lib/utils/merchant";
+import { useLiveRefresh } from "@/lib/store/use-live-refresh";
 import { useMerchantContext } from "@/lib/store/use-merchant-context";
 import {
   createMerchantPromo,
@@ -27,6 +29,7 @@ export default function MerchantPromosPage() {
 
   const [promos, setPromos] = useState<MerchantPromo[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
@@ -42,32 +45,37 @@ export default function MerchantPromosPage() {
   const [isActive, setIsActive] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
+  const loadVersion = useRef(0);
   const loadPromos = useCallback(
-    async (silent = false) => {
+    async (silent = false, signal?: AbortSignal) => {
       if (!activeBranch) return;
+      const version = ++loadVersion.current;
       if (!silent) setLoading(true);
-      setErrorMsg(null);
       try {
         const data = await getBranchPromos(activeBranch.id);
+        if (signal?.aborted || version !== loadVersion.current) return;
+        setLoadError(null);
         setPromos(data);
       } catch (err) {
-        setErrorMsg(
-          err instanceof Error ? err.message : "Gagal memuat daftar promo."
+        if (signal?.aborted || version !== loadVersion.current) return;
+        setLoadError(
+          merchantError(err, "Gagal memuat daftar promo.")
         );
       } finally {
-        setLoading(false);
+        if (!signal?.aborted && version === loadVersion.current) setLoading(false);
       }
     },
     [activeBranch]
   );
 
-  useEffect(() => {
-    if (activeBranch) {
-      loadPromos();
-    }
-  }, [activeBranch, loadPromos]);
+  useLiveRefresh((signal) => loadPromos(true, signal), {
+    key: activeBranch ? activeBranch.id : null,
+    privateTopic: activeBranch ? `merchant-branch-${activeBranch.id}` : undefined,
+    table: "orders", filter: `branch_id=eq.${activeBranch?.id}`, intervalMs: 15000,
+  });
 
   const openCreateModal = () => {
+    setErrorMsg(null);
     setEditingPromo(null);
     setTitle("");
     setDescription("");
@@ -79,6 +87,7 @@ export default function MerchantPromosPage() {
   };
 
   const openEditModal = (promo: MerchantPromo) => {
+    setErrorMsg(null);
     setEditingPromo(promo);
     setTitle(promo.title);
     setDescription(promo.description ?? "");
@@ -95,8 +104,9 @@ export default function MerchantPromosPage() {
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const val = Number(discountValue) || 0;
-      const minOrd = Number(minOrderAmount) || 0;
+      if (!discountValue.trim() || !minOrderAmount.trim()) throw new Error("Isi nilai diskon dan minimum belanja.");
+      const val = Number(discountValue);
+      const minOrd = Number(minOrderAmount);
 
       if (editingPromo) {
         const updated = await updateMerchantPromo(editingPromo.id, {
@@ -124,9 +134,10 @@ export default function MerchantPromosPage() {
       }
 
       setModalOpen(false);
+      await loadPromos(true);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Gagal menyimpan promo."
+        merchantError(err, "Gagal menyimpan promo.")
       );
     } finally {
       setSubmitting(false);
@@ -143,9 +154,10 @@ export default function MerchantPromosPage() {
       setPromos((prev) =>
         prev.map((p) => (p.id === promo.id ? updated : p))
       );
+      await loadPromos(true);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Gagal mengubah status promo."
+        merchantError(err, "Gagal mengubah status promo.")
       );
     } finally {
       setTogglingId(null);
@@ -157,9 +169,10 @@ export default function MerchantPromosPage() {
     try {
       await deleteMerchantPromo(promoId);
       setPromos((prev) => prev.filter((p) => p.id !== promoId));
+      await loadPromos(true);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Gagal menghapus promo."
+        merchantError(err, "Gagal menghapus promo.")
       );
     }
   };
@@ -202,9 +215,9 @@ export default function MerchantPromosPage() {
       </header>
 
       <main className="px-page-margin py-gutter-lg flex flex-col gap-gutter-md">
-        {errorMsg ? (
+        {(errorMsg || loadError) ? (
           <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
-            {errorMsg}
+            {errorMsg || loadError}
           </div>
         ) : null}
 
@@ -319,6 +332,7 @@ export default function MerchantPromosPage() {
             </div>
 
             <form onSubmit={handleSave} className="flex flex-col gap-gutter-md">
+              {errorMsg ? <p role="alert" className="text-sm text-light-error">{errorMsg}</p> : null}
               <label className="flex flex-col gap-1">
                 <span className="font-label text-label-sm text-light-on-surface">
                   Judul Promo

@@ -230,12 +230,12 @@ export default function AdminOrdersPage() {
                       onChange={(e) => handleStatusChange(o.id, e.target.value)}
                       className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 disabled:opacity-60"
                     >
-                      <option value="pending">pending</option>
-                      <option value="cooking">cooking</option>
-                      <option value="ready">ready</option>
-                      <option value="delivering">delivering</option>
-                      <option value="completed">completed</option>
-                      <option value="cancelled">cancelled</option>
+                      <option value={o.status}>{o.status}</option>
+                      {o.status === "pending" && <option value="cooking">cooking</option>}
+                      {o.status === "cooking" && <option value="ready">ready</option>}
+                      {o.status === "ready" && o.driver_id && <option value="delivering">delivering</option>}
+                      {o.status === "delivering" && o.payment_status === "paid" && <option value="completed">completed</option>}
+                      {!isTerminal && <option value="cancelled">cancelled</option>}
                     </select>
                   </div>
 

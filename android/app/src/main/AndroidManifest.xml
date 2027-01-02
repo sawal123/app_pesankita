@@ -32,6 +32,8 @@
 
         </activity>
 
+        <service android:name=".DriverLocationService" android:exported="false" android:foregroundServiceType="location" android:stopWithTask="false" />
+
         <!-- Hapus MessagingService bawaan Capacitor agar Firebase selalu mengarahkan pesan ke KitaPesanMessagingService -->
         <service
             android:name="com.capacitorjs.plugins.pushnotifications.MessagingService"
@@ -66,6 +68,8 @@
 
     <!-- Permissions -->
 
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

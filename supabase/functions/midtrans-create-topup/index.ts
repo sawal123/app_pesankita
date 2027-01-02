@@ -37,7 +37,7 @@ function adminHeaders(): Record<string, string> {
 }
 
 async function getCallerUser(
-  req: Request
+  req: Request,
 ): Promise<{ id: string; email?: string } | null> {
   const authorization = req.headers.get("Authorization") ?? "";
   if (!authorization.startsWith("Bearer ")) return null;
@@ -66,7 +66,7 @@ Deno.serve(async (req: Request) => {
   if (!MIDTRANS_SERVER_KEY) {
     return json(
       { error: "MIDTRANS_SERVER_KEY belum disetel di Supabase Secrets." },
-      500
+      500,
     );
   }
 
@@ -79,37 +79,55 @@ Deno.serve(async (req: Request) => {
     const body = (await req.json().catch(() => ({}))) as {
       amount?: number;
       payment_method_id?: string;
+      request_key?: string;
       note?: string;
       finish_url?: string;
     };
 
-    const amount = Math.round(Number(body.amount ?? 0));
+    const amount = Number(body.amount ?? 0);
     const paymentMethodId = (body.payment_method_id ?? "").trim();
     const note = (body.note ?? "").trim();
     const finishUrl = (body.finish_url ?? "").trim();
+    const requestKey = body.request_key ?? "";
 
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
       return json({ error: "Nominal top-up tidak valid." }, 400);
     }
-    if (!paymentMethodId) {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+        .test(paymentMethodId)
+    ) {
       return json({ error: "Metode pembayaran wajib dipilih." }, 400);
+    }
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+        .test(requestKey)
+    ) {
+      return json({
+        error: "Kunci permintaan tidak valid. Muat ulang halaman.",
+      }, 400);
     }
 
     // 1. Ambil data driver & profil
     const [driverRes, profileRes, methodRes] = await Promise.all([
       fetch(
         `${SUPABASE_URL}/rest/v1/drivers?user_id=eq.${caller.id}&select=id,status,plate_number&limit=1`,
-        { headers: adminHeaders() }
+        { headers: adminHeaders(), signal: AbortSignal.timeout(10000) },
       ),
       fetch(
         `${SUPABASE_URL}/rest/v1/profiles?id=eq.${caller.id}&select=full_name,phone,is_blocked,deleted_at&limit=1`,
-        { headers: adminHeaders() }
+        { headers: adminHeaders(), signal: AbortSignal.timeout(10000) },
       ),
       fetch(
         `${SUPABASE_URL}/rest/v1/payment_methods?id=eq.${paymentMethodId}&is_active=eq.true&select=*&limit=1`,
-        { headers: adminHeaders() }
+        { headers: adminHeaders(), signal: AbortSignal.timeout(10000) },
       ),
     ]);
+    if (!driverRes.ok || !profileRes.ok || !methodRes.ok) {
+      return json({
+        error: "Data pembayaran belum dapat dimuat. Silakan coba lagi.",
+      }, 503);
+    }
 
     const drivers = (await driverRes.json().catch(() => [])) as Array<{
       id: string;
@@ -147,7 +165,7 @@ Deno.serve(async (req: Request) => {
     if (!method || method.provider !== "midtrans") {
       return json(
         { error: "Metode pembayaran Midtrans tidak ditemukan atau nonaktif." },
-        400
+        400,
       );
     }
 
@@ -155,27 +173,87 @@ Deno.serve(async (req: Request) => {
     const maxAmt = method.max_amount != null ? Number(method.max_amount) : null;
     if (amount < minAmt) {
       return json(
-        { error: `Minimal top-up untuk ${method.name} adalah Rp${minAmt.toLocaleString("id-ID")}.` },
-        400
+        {
+          error: `Minimal top-up untuk ${method.name} adalah Rp${
+            minAmt.toLocaleString("id-ID")
+          }.`,
+        },
+        400,
       );
     }
     if (maxAmt !== null && amount > maxAmt) {
       return json(
-        { error: `Maksimal top-up untuk ${method.name} adalah Rp${maxAmt.toLocaleString("id-ID")}.` },
-        400
+        {
+          error: `Maksimal top-up untuk ${method.name} adalah Rp${
+            maxAmt.toLocaleString("id-ID")
+          }.`,
+        },
+        400,
       );
     }
 
     // 2. Hitung fee Midtrans di sisi server (otoritas server)
     const feeVal = Number(method.fee_value ?? 0);
-    const feeAmount =
-      method.fee_type === "percent"
-        ? Math.round((amount * feeVal) / 100)
-        : Math.round(feeVal);
-    const totalPayable = amount + feeAmount;
+    let feeAmount = method.fee_type === "percent"
+      ? Math.round((amount * feeVal) / 100)
+      : Math.round(feeVal);
+    let totalPayable = amount + feeAmount;
 
-    const randSuffix = crypto.randomUUID().replace(/-/g, "").slice(0, 6).toUpperCase();
-    const providerOrderId = `TOPUP-${Date.now()}-${randSuffix}`;
+    // Intent wajib tersimpan sebelum transaksi provider dibuat. Kunci yang sama
+    // mengembalikan transaksi yang sama ketika jaringan putus/respons hilang.
+    const intentRes = await fetch(
+      `${SUPABASE_URL}/rest/v1/rpc/begin_midtrans_topup`,
+      {
+        method: "POST",
+        headers: adminHeaders(),
+        signal: AbortSignal.timeout(10000),
+        body: JSON.stringify({
+          p_user_id: caller.id,
+          p_method_id: paymentMethodId,
+          p_amount: amount,
+          p_request_key: requestKey,
+          p_note: [method.name, note].filter(Boolean).join(" • "),
+        }),
+      },
+    );
+    if (!intentRes.ok) {
+      return json({
+        error:
+          "Top-up belum dapat dicatat. Periksa nominal dan transaksi yang masih menunggu.",
+      }, 400);
+    }
+    const intent = await intentRes.json() as {
+      id: string;
+      provider_order_id: string;
+      status: string;
+      payment_url: string | null;
+      fee_amount: number;
+      total_payable: number;
+    };
+    if (!intent.id) {
+      return json({ error: "Transaksi belum berhasil dicatat." }, 503);
+    }
+    if (intent.status !== "pending") {
+      return json({
+        error: "Transaksi ini sudah diproses. Periksa saldo dan riwayat Anda.",
+        retry_with_new_key: true,
+      }, 409);
+    }
+    const providerOrderId = intent.provider_order_id;
+    feeAmount = Number(intent.fee_amount);
+    totalPayable = Number(intent.total_payable);
+    if (intent.payment_url) {
+      return json({
+        request_id: intent.id,
+        order_id: providerOrderId,
+        token: null,
+        redirect_url: intent.payment_url,
+        amount,
+        fee_amount: feeAmount,
+        total_payable: totalPayable,
+        is_production: MIDTRANS_IS_PRODUCTION,
+      });
+    }
 
     const itemDetails: Array<{
       id: string;
@@ -215,14 +293,17 @@ Deno.serve(async (req: Request) => {
 
     if (method.midtrans_payment_type) {
       // Di Midtrans Snap API, kode untuk QRIS adalah "other_qris" (bukan "qris")
-      const snapPaymentType =
-        method.midtrans_payment_type === "qris"
-          ? "other_qris"
-          : method.midtrans_payment_type;
+      const snapPaymentType = method.midtrans_payment_type === "qris"
+        ? "other_qris"
+        : method.midtrans_payment_type;
       snapBody.enabled_payments = [snapPaymentType];
     }
     if (finishUrl && /^https?:\/\//i.test(finishUrl)) {
-      snapBody.callbacks = { finish: finishUrl };
+      const allowed = (Deno.env.get("APP_ALLOWED_ORIGINS") ?? "").split(",")
+        .map((s) => s.trim());
+      if (allowed.includes(new URL(finishUrl).origin)) {
+        snapBody.callbacks = { finish: finishUrl };
+      }
     }
 
     // 3. Panggil Midtrans Snap API
@@ -235,6 +316,7 @@ Deno.serve(async (req: Request) => {
         Authorization: `Basic ${basicAuth}`,
       },
       body: JSON.stringify(snapBody),
+      signal: AbortSignal.timeout(15000),
     });
 
     const snapPayload = (await snapRes.json().catch(() => ({}))) as {
@@ -244,44 +326,44 @@ Deno.serve(async (req: Request) => {
     };
 
     if (!snapRes.ok || !snapPayload.redirect_url) {
-      const errMsg =
-        snapPayload.error_messages?.join("; ") ||
+      const errMsg = snapPayload.error_messages?.join("; ") ||
         "Gagal membuat transaksi Midtrans.";
       console.error("Midtrans Snap error:", snapRes.status, errMsg);
-      return json({ error: errMsg }, 502);
+      return json({
+        error:
+          "Tautan pembayaran belum tersedia. Transaksi tersimpan dan akan diperiksa otomatis.",
+        request_id: intent.id,
+      }, 503);
     }
 
-    // 4. Simpan ke driver_topup_requests (status pending, menunggu webhook)
-    const combinedNote = [method.name, note || null].filter(Boolean).join(" • ");
-    const insertRes = await fetch(`${SUPABASE_URL}/rest/v1/driver_topup_requests`, {
-      method: "POST",
-      headers: {
-        ...adminHeaders(),
-        Prefer: "return=representation",
+    // 4. Simpan tautan pada intent yang sudah ada. Jangan menimpa status yang
+    // mungkin sudah dikonfirmasi webhook ketika respons Snap sedang diproses.
+    const insertRes = await fetch(
+      `${SUPABASE_URL}/rest/v1/driver_topup_requests?id=eq.${intent.id}`,
+      {
+        method: "PATCH",
+        headers: {
+          ...adminHeaders(),
+          Prefer: "return=minimal",
+        },
+        body: JSON.stringify({
+          payment_url: snapPayload.redirect_url,
+        }),
       },
-      body: JSON.stringify({
-        driver_id: driver.id,
-        amount,
-        fee_amount: feeAmount,
-        total_payable: totalPayable,
-        payment_method_id: method.id,
-        provider_order_id: providerOrderId,
-        payment_url: snapPayload.redirect_url,
-        note: combinedNote,
-        status: "pending",
-      }),
-    });
+    );
 
     if (!insertRes.ok) {
       const errText = await insertRes.text().catch(() => "");
       console.error("Gagal menyimpan topup request:", errText);
-      return json({ error: "Gagal menyimpan data transaksi top-up." }, 500);
+      return json({
+        error:
+          "Tautan belum tersimpan. Transaksi tetap tercatat dan akan direkonsiliasi.",
+        request_id: intent.id,
+      }, 503);
     }
 
-    const inserted = (await insertRes.json()) as Array<{ id: string }>;
-
     return json({
-      request_id: inserted[0]?.id ?? null,
+      request_id: intent.id,
       order_id: providerOrderId,
       token: snapPayload.token ?? null,
       redirect_url: snapPayload.redirect_url,
@@ -295,11 +377,9 @@ Deno.serve(async (req: Request) => {
     return json(
       {
         error:
-          err instanceof Error
-            ? err.message
-            : "Terjadi kesalahan saat membuat pembayaran Midtrans.",
+          "Pembayaran belum dapat diproses. Transaksi yang tersimpan akan diperiksa otomatis. Silakan coba lagi.",
       },
-      500
+      503,
     );
   }
 });

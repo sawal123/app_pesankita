@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Image from "next/image";
+import React, { useCallback, useRef, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Plus,
@@ -17,6 +18,8 @@ import {
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { MerchantStateGate } from "@/components/merchant/MerchantStateGate";
+import { merchantError } from "@/lib/utils/merchant";
+import { useLiveRefresh } from "@/lib/store/use-live-refresh";
 import { useMerchantContext } from "@/lib/store/use-merchant-context";
 import {
   createMerchantCategory,
@@ -35,7 +38,6 @@ export default function MerchantMenusPage() {
     user,
     loading: ctxLoading,
     error: ctxError,
-    allBranches,
     activeMerchant,
     activeBranch,
     reloadMerchants,
@@ -47,6 +49,7 @@ export default function MerchantMenusPage() {
     []
   );
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -60,30 +63,30 @@ export default function MerchantMenusPage() {
   const [catBusy, setCatBusy] = useState(false);
   const [catError, setCatError] = useState<string | null>(null);
 
+  const loadVersion = useRef(0);
   const loadMenus = useCallback(
-    async (silent = false) => {
+    async (silent = false, signal?: AbortSignal) => {
       if (!activeBranch || !activeMerchant) return;
+      const version = ++loadVersion.current;
       if (!silent) setLoading(true);
-      setErrorMsg(null);
       try {
         const [menuData, catData, soldData] = await Promise.all([
           getBranchMenus(activeBranch.id),
-          getMerchantCategories(activeMerchant.id).catch(
-            () => [] as MerchantCategory[]
-          ),
-          getBranchMenuSoldCounts(activeBranch.id).catch(
-            () => ({} as Record<string, number>)
-          ),
+          getMerchantCategories(activeMerchant.id),
+          getBranchMenuSoldCounts(activeBranch.id),
         ]);
+        if (signal?.aborted || version !== loadVersion.current) return;
+        setLoadError(null);
         setMenus(menuData);
         setMasterCategories(catData);
         setSoldCounts(soldData);
       } catch (err) {
-        setErrorMsg(
-          err instanceof Error ? err.message : "Gagal memuat daftar menu."
+        if (signal?.aborted || version !== loadVersion.current) return;
+        setLoadError(
+          merchantError(err, "Gagal memuat daftar menu.")
         );
       } finally {
-        setLoading(false);
+        if (!signal?.aborted && version === loadVersion.current) setLoading(false);
       }
     },
     [activeBranch, activeMerchant]
@@ -102,9 +105,10 @@ export default function MerchantMenusPage() {
       );
       setMasterCategories((prev) => [...prev, created]);
       setNewCatName("");
+      await loadMenus(true);
     } catch (err) {
       setCatError(
-        err instanceof Error ? err.message : "Gagal menambah kategori."
+        merchantError(err, "Gagal menambah kategori.")
       );
     } finally {
       setCatBusy(false);
@@ -116,13 +120,7 @@ export default function MerchantMenusPage() {
     setCatBusy(true);
     setCatError(null);
     try {
-      const branchIds = allBranches
-        .filter((b) => b.merchant_id === activeMerchant.id)
-        .map((b) => b.id);
-      const updated = await updateMerchantCategory(cat.id, editingCatName, {
-        oldName: cat.name,
-        branchIds,
-      });
+      const updated = await updateMerchantCategory(cat.id, editingCatName);
       setMasterCategories((prev) =>
         prev.map((c) => (c.id === cat.id ? updated : c))
       );
@@ -134,9 +132,10 @@ export default function MerchantMenusPage() {
       if (categoryFilter === cat.name) setCategoryFilter(updated.name);
       setEditingCatId(null);
       setEditingCatName("");
+      await loadMenus(true);
     } catch (err) {
       setCatError(
-        err instanceof Error ? err.message : "Gagal mengubah nama kategori."
+        merchantError(err, "Gagal mengubah nama kategori.")
       );
     } finally {
       setCatBusy(false);
@@ -156,34 +155,37 @@ export default function MerchantMenusPage() {
     try {
       await deleteMerchantCategory(cat.id);
       setMasterCategories((prev) => prev.filter((c) => c.id !== cat.id));
+      await loadMenus(true);
     } catch (err) {
       setCatError(
-        err instanceof Error ? err.message : "Gagal menghapus kategori."
+        merchantError(err, "Gagal menghapus kategori.")
       );
     } finally {
       setCatBusy(false);
     }
   };
 
-  useEffect(() => {
-    if (activeBranch) {
-      loadMenus();
-    }
-  }, [activeBranch, loadMenus]);
+  useLiveRefresh((signal) => loadMenus(true, signal), {
+    key: activeBranch ? activeBranch.id : null,
+    privateTopic: activeBranch ? `merchant-branch-${activeBranch.id}` : undefined,
+    table: "orders", filter: `branch_id=eq.${activeBranch?.id}`, intervalMs: 15000,
+  });
 
   const handleToggleAvailability = async (item: Menu) => {
+    if (!activeBranch || togglingId) return;
     setTogglingId(item.id);
     setErrorMsg(null);
     try {
-      const updated = await updateMenu(item.id, {
+      const updated = await updateMenu(item.id, activeBranch.id, {
         is_available: !item.is_available,
       });
       setMenus((prev) =>
         prev.map((m) => (m.id === item.id ? updated : m))
       );
+      await loadMenus(true);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Gagal mengubah ketersediaan menu."
+        merchantError(err, "Gagal mengubah ketersediaan menu.")
       );
     } finally {
       setTogglingId(null);
@@ -294,9 +296,9 @@ export default function MerchantMenusPage() {
       </header>
 
       <main className="px-page-margin py-gutter-lg flex flex-col gap-gutter-md">
-        {errorMsg ? (
+        {(errorMsg || loadError) ? (
           <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
-            {errorMsg}
+            {errorMsg || loadError}
           </div>
         ) : null}
 
@@ -329,7 +331,7 @@ export default function MerchantMenusPage() {
                 className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex items-center gap-gutter-md"
               >
                 {item.image_url ? (
-                  <img
+                  <Image width={80} height={80}
                     src={item.image_url}
                     alt={item.name}
                     className={`w-20 h-20 rounded-md object-cover shrink-0 ${

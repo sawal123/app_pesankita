@@ -85,13 +85,13 @@ export default function DriverStatusPage() {
               {driver.rejection_reason ||
                 "Silakan periksa kembali kelengkapan dokumen Anda."}
             </p>
-            <Link
+            {driver.status === "rejected" ? <Link
               href="/driver/register"
               className="inline-flex items-center gap-2 rounded-full bg-ink text-on-ink px-gutter-xl py-gutter-md font-label text-label-md"
             >
               <RefreshCw className="w-4 h-4" />
               Perbaiki &amp; Unggah Ulang
-            </Link>
+            </Link> : <p className="font-body text-body-sm text-light-on-error-container">Hubungi admin untuk meninjau status penangguhan akun Anda.</p>}
           </section>
         ) : (
           <section className="rounded-xl bg-success/10 border border-success/30 p-gutter-xl flex flex-col items-center text-center gap-gutter-md">

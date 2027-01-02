@@ -449,6 +449,17 @@
     }
   },
 
+  "functions": {
+    // Webhook/worker memakai secret internal; create-topup memvalidasi sesi
+    // lewat Auth API. Autentikasi dilakukan di handler, bukan gateway JWT lama.
+    "geocode": { "verify_jwt": false },
+    "driver-location": { "verify_jwt": false },
+    "midtrans-create-topup": { "verify_jwt": false },
+    "midtrans-webhook": { "verify_jwt": false },
+    "send-push-notification": { "verify_jwt": false },
+    "reconcile-midtrans-topups": { "verify_jwt": false }
+  },
+
   "edge_runtime": {
     "enabled": true,
     // Supported request policies: `oneshot`, `per_worker`.

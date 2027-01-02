@@ -1,10 +1,8 @@
 "use client";
 
+import Image from "next/image";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Capacitor } from "@capacitor/core";
-import { App as CapacitorApp } from "@capacitor/app";
-import { PushNotifications } from "@capacitor/push-notifications";
 import {
   Store,
   CheckCircle2,
@@ -24,8 +22,10 @@ import {
 import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { MerchantStateGate } from "@/components/merchant/MerchantStateGate";
+import { merchantError, merchantItemChoice, merchantReceiptItemName } from "@/lib/utils/merchant";
+import { useMountedCheck } from "@/lib/store/use-mounted-check";
+import { useLiveRefresh } from "@/lib/store/use-live-refresh";
 import { useMerchantContext } from "@/lib/store/use-merchant-context";
-import { supabase } from "@/lib/supabase/client";
 import {
   getMerchantOrders,
   getMerchantTodayStats,
@@ -43,18 +43,6 @@ import {
 
 type OrderTab = "aktif" | "pending" | "cooking" | "ready" | "riwayat";
 
-function formatTimeAgo(isoDate: string): string {
-  const diffMs = Date.now() - new Date(isoDate).getTime();
-  const mins = Math.max(1, Math.floor(diffMs / 60000));
-  if (mins < 60) return `${mins} mnt lalu`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} jam lalu`;
-  return new Date(isoDate).toLocaleDateString("id-ID", {
-    day: "numeric",
-    month: "short",
-  });
-}
-
 export default function MerchantDashboardPage() {
   const {
     user,
@@ -67,7 +55,11 @@ export default function MerchantDashboardPage() {
     reloadMerchants,
   } = useMerchantContext();
 
-  const [isOpen, setIsOpen] = useState(true);
+  const isMounted = useMountedCheck();
+  const isOpen = activeBranch?.is_open ?? false;
+  const branchId = activeBranch?.id;
+  const loadVersion = useRef(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [togglingOpen, setTogglingOpen] = useState(false);
   const [orders, setOrders] = useState<MerchantOrderRow[]>([]);
   const [stats, setStats] = useState<MerchantTodayStats>({
@@ -89,20 +81,16 @@ export default function MerchantDashboardPage() {
   const [tab, setTab] = useState<OrderTab>("aktif");
   const knownPendingIdsRef = useRef<Set<string> | null>(null);
 
-  useEffect(() => {
-    if (activeBranch) {
-      setIsOpen(activeBranch.is_open);
-    }
-  }, [activeBranch]);
-
-  const loadOrdersAndStats = useCallback(async () => {
-    if (!activeBranch) return;
-    setActionError(null);
+  const loadOrdersAndStats = useCallback(async (signal?: AbortSignal) => {
+    if (!branchId) return;
+    const version = ++loadVersion.current;
     try {
       const [ordersData, statsData] = await Promise.all([
-        getMerchantOrders(activeBranch.id),
-        getMerchantTodayStats(activeBranch.id),
+        getMerchantOrders(branchId),
+        getMerchantTodayStats(branchId),
       ]);
+      if (signal?.aborted || version !== loadVersion.current) return;
+      setLoadError(null);
       setOrders(ordersData);
       setStats(statsData);
 
@@ -120,80 +108,20 @@ export default function MerchantDashboardPage() {
       }
       knownPendingIdsRef.current = pendingIds;
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Gagal memuat pesanan."
+      if (signal?.aborted || version !== loadVersion.current) return;
+      setLoadError(
+        merchantError(err, "Gagal memuat pesanan.")
       );
     } finally {
-      setLoadingOrders(false);
+      if (!signal?.aborted && version === loadVersion.current) setLoadingOrders(false);
     }
-  }, [activeBranch]);
+  }, [branchId]);
 
-  useEffect(() => {
-    if (!activeBranch) return;
-    knownPendingIdsRef.current = null;
-    setLoadingOrders(true);
-    loadOrdersAndStats();
-
-    const channel = supabase
-      .channel(`merchant-orders-${activeBranch.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "orders",
-          filter: `branch_id=eq.${activeBranch.id}`,
-        },
-        () => {
-          loadOrdersAndStats();
-        }
-      )
-      .subscribe();
-
-    // Auto-refresh saat tab/aplikasi kembali aktif dari background
-    const handleVisibilityOrFocus = () => {
-      if (document.visibilityState === "visible") {
-        loadOrdersAndStats();
-      }
-    };
-    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
-    window.addEventListener("focus", handleVisibilityOrFocus);
-
-    // Fallback polling ringan setiap 8 detik saat layar aktif (antisipasi WebSocket putus di jaringan seluler)
-    const pollTimer = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        loadOrdersAndStats();
-      }
-    }, 8000);
-
-    // Listener native APK: langsung refresh saat push notification masuk atau app resume
-    let appStateHandle: { remove: () => Promise<void> } | null = null;
-    let pushRecvHandle: { remove: () => Promise<void> } | null = null;
-    if (Capacitor.isNativePlatform()) {
-      CapacitorApp.addListener("appStateChange", ({ isActive }) => {
-        if (isActive) {
-          loadOrdersAndStats();
-        }
-      }).then((h) => {
-        appStateHandle = h;
-      });
-
-      PushNotifications.addListener("pushNotificationReceived", () => {
-        loadOrdersAndStats();
-      }).then((h) => {
-        pushRecvHandle = h;
-      });
-    }
-
-    return () => {
-      window.clearInterval(pollTimer);
-      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
-      window.removeEventListener("focus", handleVisibilityOrFocus);
-      appStateHandle?.remove();
-      pushRecvHandle?.remove();
-      supabase.removeChannel(channel);
-    };
-  }, [activeBranch, loadOrdersAndStats]);
+  useLiveRefresh(loadOrdersAndStats, {
+    key: branchId ?? null, privateTopic: branchId ? `merchant-branch-${branchId}` : undefined,
+    table: "orders", filter: `branch_id=eq.${branchId}`, intervalMs: 8000,
+  });
+  useEffect(() => () => stopOrderAlarm(), []);
 
   const handleToggleOpen = async () => {
     if (!activeBranch || togglingOpen) return;
@@ -202,10 +130,10 @@ export default function MerchantDashboardPage() {
     setActionError(null);
     try {
       await toggleBranchOpen(activeBranch.id, next);
-      setIsOpen(next);
+      await reloadMerchants(true);
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : "Gagal mengubah status warung."
+        merchantError(err, "Gagal mengubah status warung.")
       );
     } finally {
       setTogglingOpen(false);
@@ -219,14 +147,12 @@ export default function MerchantDashboardPage() {
       setPrintNotice(null);
       try {
         const settings = loadMerchantPrinterSettings(activeBranch.id);
-        const orderTotal =
-          Number(order.subtotal_amount) > 0
-            ? Number(order.subtotal_amount)
-            : Number(order.total_amount ?? 0);
+        const discount = Math.min(Number(order.subtotal_amount), Math.max(0, Number(order.discount_amount ?? 0)));
+        const orderTotal = Math.max(0, Number(order.subtotal_amount) - discount);
         const items =
           order.order_items && order.order_items.length > 0
             ? order.order_items.map((it) => ({
-                name: it.menu_name_snapshot,
+                name: merchantReceiptItemName(it),
                 qty: Number(it.quantity ?? 1),
                 priceText: formatIDR(
                   Number(it.unit_price_snapshot ?? 0) * Number(it.quantity ?? 1)
@@ -234,6 +160,7 @@ export default function MerchantDashboardPage() {
               }))
             : [{ name: "Pesanan", qty: 1, priceText: formatIDR(orderTotal) }];
 
+        if (discount > 0) items.push({ name: "Diskon warung", qty: 1, priceText: `-${formatIDR(discount)}` });
         const res = await printReceiptSmart({
           merchantName: activeMerchant.name,
           branchName: activeBranch.branch_name,
@@ -262,7 +189,7 @@ export default function MerchantDashboardPage() {
         setPrintNotice({
           type: "error",
           text:
-            err instanceof Error ? err.message : "Gagal mencetak struk pesanan.",
+            merchantError(err, "Gagal mencetak struk pesanan."),
         });
       } finally {
         setPrintingOrderId(null);
@@ -280,6 +207,7 @@ export default function MerchantDashboardPage() {
     setActionError(null);
     try {
       await updateMerchantOrderStatus(orderId, nextStatus);
+      if (!isMounted()) return;
       if (nextStatus === "cooking" && activeBranch) {
         const settings = loadMerchantPrinterSettings(activeBranch.id);
         if (settings.autoPrint) {
@@ -292,7 +220,7 @@ export default function MerchantDashboardPage() {
       await loadOrdersAndStats();
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : "Gagal memperbarui status pesanan."
+        merchantError(err, "Gagal memperbarui status pesanan.")
       );
     } finally {
       setUpdatingOrderId(null);
@@ -346,7 +274,7 @@ export default function MerchantDashboardPage() {
       <header className="px-page-margin pt-gutter-lg pb-gutter-md flex items-center justify-between gap-gutter-md">
         <div className="flex items-center gap-gutter-sm min-w-0">
           {activeMerchant.logo_url ? (
-            <img
+            <Image width={40} height={40}
               src={activeMerchant.logo_url}
               alt={activeMerchant.name}
               className="w-10 h-10 shrink-0 rounded-full object-cover border border-light-outline-variant"
@@ -484,9 +412,9 @@ export default function MerchantDashboardPage() {
             </div>
           </button>
         </section>
-        {actionError ? (
+        {(actionError || loadError) ? (
           <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
-            {actionError}
+            {actionError || loadError}
           </div>
         ) : null}
 
@@ -564,7 +492,7 @@ export default function MerchantDashboardPage() {
               </span>
               <button
                 type="button"
-                onClick={loadOrdersAndStats}
+                onClick={() => void loadOrdersAndStats()}
                 aria-label="Muat ulang pesanan"
                 className="p-1.5 rounded-full bg-light-surface-container-low text-light-on-surface-variant cursor-pointer"
               >
@@ -601,6 +529,7 @@ export default function MerchantDashboardPage() {
             ))}
           </div>
 
+          {tab === "riwayat" ? <p className="text-xs text-light-on-surface-variant">Menampilkan 50 riwayat terbaru. Semua pesanan yang perlu disiapkan tetap ada di tab Aktif.</p> : null}
           {loadingOrders ? (
             <div className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-gutter-xl flex items-center justify-center gap-2 text-light-on-surface-variant font-body text-body-sm">
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -618,10 +547,7 @@ export default function MerchantDashboardPage() {
             </div>
           ) : (
             filteredOrders.map((order) => {
-              const orderTotal =
-                Number(order.subtotal_amount) > 0
-                  ? Number(order.subtotal_amount)
-                  : Number(order.total_amount ?? 0);
+              const orderTotal = Math.max(0, Number(order.subtotal_amount) - Math.max(0, Number(order.discount_amount ?? 0)));
               const isBusy = updatingOrderId === order.id;
 
               const badgeStyle =
@@ -782,6 +708,7 @@ export default function MerchantDashboardPage() {
                           <span className="font-label text-label-lg text-light-on-surface">
                             {item.quantity}× {item.menu_name_snapshot}
                           </span>
+                          {merchantItemChoice(item) ? <span className="font-body text-body-sm text-light-on-surface-variant">Pilihan: {merchantItemChoice(item)}</span> : null}
                           {item.item_note ? (
                             <span className="font-body text-body-sm text-light-on-surface-variant">
                               Catatan item: {item.item_note}
@@ -800,7 +727,7 @@ export default function MerchantDashboardPage() {
                   <div className="flex items-center justify-between pt-gutter-xs border-t border-light-outline-variant">
                     <div className="flex items-center gap-2">
                       <span className="font-body text-body-sm text-light-on-surface-variant">
-                        Total Pendapatan
+                        Penjualan setelah Diskon
                       </span>
                       <span className="rounded-full bg-light-surface-container px-2 py-0.5 font-mono text-[10px] uppercase text-light-on-surface-variant">
                         {order.payment_method}

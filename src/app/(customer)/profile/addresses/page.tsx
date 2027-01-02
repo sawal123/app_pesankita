@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -15,6 +15,8 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
+import { useLiveRefresh } from "@/lib/store/use-live-refresh";
+import { validCoordinates } from "@/lib/utils/location";
 import { MapPicker } from "@/components/maps/MapPicker";
 import { useAuth } from "@/lib/store/auth-context";
 import {
@@ -29,15 +31,18 @@ import type { SavedAddress } from "@/types/database";
 export default function SavedAddressesPage() {
   const { user, profile, loading: authLoading } = useAuth();
   const [addresses, setAddresses] = useState<SavedAddress[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadingState,setLoading]=useState(true);
+  const loading=authLoading || Boolean(user && loadingState);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [label, setLabel] = useState("Rumah");
+  const [addressEditVersion,setAddressEditVersion]=useState(0);
   const [addressText, setAddressText] = useState("");
   const [landmark, setLandmark] = useState("");
   const [lat, setLat] = useState(-6.2607);
   const [lng, setLng] = useState(106.8131);
+  const [pinConfirmed,setPinConfirmed]=useState(false);
   const [isDefault, setIsDefault] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -45,13 +50,16 @@ export default function SavedAddressesPage() {
   const [deleting, setDeleting] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const requestVersion=useRef(0);
   const loadAddresses = useCallback(
-    async (silent = false) => {
+    async (silent = false,signal?:AbortSignal) => {
       if (!user) return;
+      const version=++requestVersion.current;
       if (!silent) setLoading(true);
       setErrorMsg(null);
       try {
         const data = await getSavedAddresses(user.id);
+        if(signal?.aborted || version!==requestVersion.current)return;
         setAddresses(data);
       } catch (err) {
         setErrorMsg(
@@ -64,17 +72,11 @@ export default function SavedAddressesPage() {
     [user]
   );
 
-  useEffect(() => {
-    if (authLoading) return;
-    if (!user) {
-      setLoading(false);
-      return;
-    }
-    loadAddresses();
-  }, [authLoading, user, loadAddresses]);
+  useLiveRefresh(signal=>loadAddresses(true,signal),{key:!authLoading&&user?`addresses-${user.id}`:null,intervalMs:15000});
 
   const openCreateModal = () => {
     setEditingId(null);
+    setLat(-6.2607);setLng(106.8131);setPinConfirmed(false);
     setLabel("Rumah");
     setAddressText("");
     setLandmark("");
@@ -85,6 +87,7 @@ export default function SavedAddressesPage() {
   };
 
   const openEditModal = (addr: SavedAddress) => {
+    setPinConfirmed(validCoordinates(Number(addr.lat),Number(addr.lng)));
     setEditingId(addr.id);
     setLabel(addr.label);
     setAddressText(addr.address_text);
@@ -105,6 +108,7 @@ export default function SavedAddressesPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    if(!pinConfirmed || !validCoordinates(lat,lng)){setErrorMsg("Konfirmasikan titik peta yang sesuai alamat sebelum menyimpan.");return;}
     setSubmitting(true);
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -167,12 +171,8 @@ export default function SavedAddressesPage() {
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const wasDefault = deleteTarget.is_default;
       await deleteSavedAddress(user.id, deleteTarget.id);
-      const remaining = addresses.filter((a) => a.id !== deleteTarget.id);
-      if (wasDefault && remaining.length > 0) {
-        await setDefaultSavedAddress(user.id, remaining[0].id);
-      }
+
       setDeleteTarget(null);
       setSuccessMsg("Alamat berhasil dihapus.");
       await loadAddresses();
@@ -363,11 +363,12 @@ export default function SavedAddressesPage() {
                 <span className="font-label text-label-sm">
                   Cari Lokasi / Geser Pin Peta
                 </span>
-                <MapPicker
+                <MapPicker editVersion={addressEditVersion}
                   lat={lat}
                   lng={lng}
                   address={addressText}
                   onChange={(loc) => {
+                    setPinConfirmed(true);
                     setLat(loc.lat);
                     setLng(loc.lng);
                     setAddressText(loc.address);
@@ -381,7 +382,7 @@ export default function SavedAddressesPage() {
                   rows={2}
                   required
                   value={addressText}
-                  onChange={(e) => setAddressText(e.target.value)}
+                  onChange={(e) => {setAddressText(e.target.value);setPinConfirmed(false);setAddressEditVersion(version=>version+1);}}
                   placeholder="Otomatis terisi dari peta, atau ketik detail jalan/nomor rumah..."
                   className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-3 font-body text-body-md"
                 />

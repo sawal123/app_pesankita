@@ -1,11 +1,14 @@
 "use client";
 
+import Image from "next/image";
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Camera, Loader2, Plus, Save, Trash2 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
 import { MerchantStateGate } from "@/components/merchant/MerchantStateGate";
+import { validateMenu, merchantError } from "@/lib/utils/merchant";
+import { useMountedCheck } from "@/lib/store/use-mounted-check";
 import { useMerchantContext } from "@/lib/store/use-merchant-context";
 import {
   createMerchantCategory,
@@ -17,10 +20,9 @@ import {
   uploadMenuImage,
 } from "@/lib/supabase/queries/merchant";
 
-function EditMenuContent() {
-  const searchParams = useSearchParams();
-  const menuId = searchParams.get("id") ?? "";
+function EditMenuContent({ menuId }: { menuId: string }) {
   const router = useRouter();
+  const isMounted = useMountedCheck();
   const {
     user,
     loading: ctxLoading,
@@ -30,6 +32,9 @@ function EditMenuContent() {
     reloadMerchants,
   } = useMerchantContext();
 
+  const merchantId = activeMerchant?.id;
+  const branchId = activeBranch?.id;
+
   const [categoryOptions, setCategoryOptions] = useState<string[]>(
     DEFAULT_MENU_CATEGORIES
   );
@@ -38,6 +43,8 @@ function EditMenuContent() {
   const [savingCat, setSavingCat] = useState(false);
 
   const [loadingMenu, setLoadingMenu] = useState(true);
+  const [loadedMenu, setLoadedMenu] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [notFound, setNotFound] = useState(false);
   const [name, setName] = useState("");
   const [category, setCategory] = useState(DEFAULT_MENU_CATEGORIES[0]);
@@ -53,18 +60,18 @@ function EditMenuContent() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!activeMerchant) return;
+    if (!merchantId) return;
     let active = true;
-    getMerchantCategories(activeMerchant.id)
+    getMerchantCategories(merchantId)
       .then((list) => {
         if (!active || list.length === 0) return;
         setCategoryOptions(list.map((c) => c.name));
       })
-      .catch(() => {});
+      .catch((err) => { if (active) setErrorMsg(merchantError(err, "Gagal memuat kategori.")); });
     return () => {
       active = false;
     };
-  }, [activeMerchant]);
+  }, [merchantId]);
 
   const handleQuickAddCategory = async () => {
     if (!activeMerchant || !newCatInput.trim()) return;
@@ -84,7 +91,7 @@ function EditMenuContent() {
       setAddingCat(false);
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Gagal menambah kategori."
+        merchantError(err, "Gagal menambah kategori.")
       );
     } finally {
       setSavingCat(false);
@@ -98,19 +105,12 @@ function EditMenuContent() {
   }, [previewUrl]);
 
   useEffect(() => {
-    if (!menuId) {
-      setLoadingMenu(false);
-      setNotFound(true);
-      return;
-    }
-    if (!activeBranch) return;
+    if (!menuId || !branchId) return;
     let active = true;
 
     async function load() {
-      setLoadingMenu(true);
-      setErrorMsg(null);
       try {
-        const menu = await getMenuById(menuId);
+        const menu = await getMenuById(menuId, branchId!);
         if (!active) return;
         if (!menu) {
           setNotFound(true);
@@ -122,10 +122,11 @@ function EditMenuContent() {
         setDescription(menu.description ?? "");
         setIsAvailable(menu.is_available);
         setCurrentImageUrl(menu.image_url);
+        setLoadedMenu(true);
       } catch (err) {
         if (!active) return;
         setErrorMsg(
-          err instanceof Error ? err.message : "Gagal memuat detail menu."
+          merchantError(err, "Gagal memuat detail menu.")
         );
       } finally {
         if (active) setLoadingMenu(false);
@@ -135,7 +136,7 @@ function EditMenuContent() {
     return () => {
       active = false;
     };
-  }, [menuId, activeBranch]);
+  }, [menuId, branchId, loadAttempt]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -147,14 +148,16 @@ function EditMenuContent() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!menuId || !activeBranch) return;
+    if (!menuId || !activeBranch || !loadedMenu || submitting) return;
 
     const numericPrice = Number(price);
-    if (!Number.isFinite(numericPrice) || numericPrice < 0) {
-      setErrorMsg("Masukkan harga yang valid.");
+    if (!price.trim() || !Number.isSafeInteger(numericPrice) || numericPrice < 0) {
+      setErrorMsg("Isi harga dalam rupiah utuh, minimal Rp0.");
       return;
     }
 
+    try { validateMenu({ name, category, price: numericPrice }); }
+    catch (err) { setErrorMsg(merchantError(err, "Data menu tidak valid.")); return; }
     setSubmitting(true);
     setErrorMsg(null);
     try {
@@ -163,7 +166,8 @@ function EditMenuContent() {
         imageUrl = await uploadMenuImage(activeBranch.id, photoFile);
       }
 
-      await updateMenu(menuId, {
+      if (!isMounted()) return;
+      await updateMenu(menuId, activeBranch.id, {
         name: name.trim(),
         category,
         price: numericPrice,
@@ -172,10 +176,10 @@ function EditMenuContent() {
         is_available: isAvailable,
       });
 
-      router.push("/merchant/menus");
+      if (isMounted()) router.push("/merchant/menus");
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Gagal menyimpan perubahan menu."
+        merchantError(err, "Gagal menyimpan perubahan menu.")
       );
       setSubmitting(false);
     }
@@ -186,11 +190,11 @@ function EditMenuContent() {
     setDeleting(true);
     setErrorMsg(null);
     try {
-      await deleteMenu(menuId);
-      router.push("/merchant/menus");
+      await deleteMenu(menuId, activeBranch!.id);
+      if (isMounted()) router.push("/merchant/menus");
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Gagal menghapus menu."
+        merchantError(err, "Gagal menghapus menu.")
       );
       setDeleting(false);
     }
@@ -209,7 +213,7 @@ function EditMenuContent() {
     );
   }
 
-  if (loadingMenu) {
+  if (loadingMenu && menuId) {
     return (
       <MobileShell className="items-center justify-center px-page-margin">
         <div className="flex items-center gap-2 text-light-on-surface-variant font-body text-body-sm">
@@ -220,7 +224,7 @@ function EditMenuContent() {
     );
   }
 
-  if (notFound) {
+  if (notFound || !menuId) {
     return (
       <MobileShell className="items-center justify-center px-page-margin gap-gutter-md text-center">
         <p className="font-headline text-headline-md text-light-on-surface">
@@ -234,6 +238,18 @@ function EditMenuContent() {
         </Link>
       </MobileShell>
     );
+  }
+
+  if (!loadedMenu) {
+    return <MerchantStateGate
+      loading={false} isAuthenticated={Boolean(user)} hasBranch={true}
+      error={errorMsg ?? "Detail menu belum dapat dimuat."} showNav={false}
+      onRetry={() => {
+        setLoadingMenu(true);
+        setErrorMsg(null);
+        setLoadAttempt((attempt) => attempt + 1);
+      }}
+    />;
   }
 
   const displayImage = previewUrl || currentImageUrl;
@@ -306,7 +322,7 @@ function EditMenuContent() {
             />
             {displayImage ? (
               <div className="relative">
-                <img
+                <Image width={400} height={176}
                   src={displayImage}
                   alt={name}
                   className="w-full h-44 object-cover"
@@ -444,12 +460,17 @@ function EditMenuContent() {
   );
 }
 
+function MenuEditorRoute() {
+  const menuId = useSearchParams().get("id") ?? "";
+  return <EditMenuContent key={menuId} menuId={menuId} />;
+}
+
 export default function EditMenuPage() {
   return (
     <Suspense
       fallback={<div className="p-6 text-center text-sm">Memuat...</div>}
     >
-      <EditMenuContent />
+      <MenuEditorRoute />
     </Suspense>
   );
 }

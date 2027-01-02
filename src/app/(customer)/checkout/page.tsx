@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -31,8 +31,16 @@ import {
   type PublicPromoWithBranch,
 } from "@/lib/supabase/queries/customer";
 import { formatIDR } from "@/lib/utils/format";
+import { validCoordinates } from "@/lib/utils/location";
 import { haversineKm } from "@/lib/utils/distance";
 import type { PaymentMethod, PlatformSettings, SavedAddress } from "@/types/database";
+
+function subscribePaymentPreference(listener:()=>void) {
+  window.addEventListener("storage",listener);return()=>window.removeEventListener("storage",listener);
+}
+function paymentPreference():PaymentMethod {
+  try {return window.localStorage.getItem("kitapesan_payment_method")==="qris"?"qris":"cod";}catch{return "cod";}
+}
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -49,6 +57,7 @@ export default function CheckoutPage() {
 
   const [addresses, setAddresses] = useState<SavedAddress[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState<string>("");
+  const [addressEditVersion,setAddressEditVersion]=useState(0);
   const [manualAddress, setManualAddress] = useState("");
   const [pinTouched, setPinTouched] = useState(false);
   const [manualCoords, setManualCoords] = useState<{ lat: number; lng: number }>({
@@ -58,18 +67,16 @@ export default function CheckoutPage() {
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [promos, setPromos] = useState<PublicPromoWithBranch[]>([]);
   const [availableDrivers, setAvailableDrivers] = useState<number>(-1);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cod");
+  const storedPayment=useSyncExternalStore(subscribePaymentPreference,paymentPreference,()=>"cod" as PaymentMethod);
+  const [paymentOverride,setPaymentMethod]=useState<PaymentMethod|null>(null);
+  const paymentMethod=paymentOverride??storedPayment;
   const [useAccountRecipient, setUseAccountRecipient] = useState(true);
-  const [recipientName, setRecipientName] = useState("");
-  const [recipientPhone, setRecipientPhone] = useState("");
+  const [customRecipientName, setRecipientName] = useState("");
+  const [customRecipientPhone, setRecipientPhone] = useState("");
   const [deliveryNote, setDeliveryNote] = useState("");
 
-  useEffect(() => {
-    if (useAccountRecipient) {
-      setRecipientName(profile?.full_name || "");
-      setRecipientPhone(profile?.phone || "");
-    }
-  }, [useAccountRecipient, profile?.full_name, profile?.phone]);
+  const recipientName=useAccountRecipient?(profile?.full_name??""):customRecipientName;
+  const recipientPhone=useAccountRecipient?(profile?.phone??""):customRecipientPhone;
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
@@ -85,17 +92,6 @@ export default function CheckoutPage() {
   };
 
   useEffect(() => {
-    try {
-      const savedPref = window.localStorage.getItem("kitapesan_payment_method");
-      if (savedPref === "cod" || savedPref === "qris") {
-        setPaymentMethod(savedPref);
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  useEffect(() => {
     let active = true;
     async function load() {
       try {
@@ -107,10 +103,11 @@ export default function CheckoutPage() {
         ]);
         if (!active) return;
         setSettings(sData);
-        setAddresses(addrData);
+        const validAddresses=addrData.filter(address=>validCoordinates(address.lat,address.lng));
+        setAddresses(validAddresses);
         setPromos(promoData);
         setAvailableDrivers(driverCount);
-        const def = addrData.find((a) => a.is_default) ?? addrData[0];
+        const def = validAddresses.find((a) => a.is_default) ?? validAddresses[0];
         if (def) setSelectedAddressId(def.id);
       } catch (err) {
         console.error("Gagal memuat data checkout:", err);
@@ -135,7 +132,8 @@ export default function CheckoutPage() {
   const distanceKm = useMemo(() => {
     if (!branch) return 1;
     const d = haversineKm(branch.lat, branch.lng, dropoffLat, dropoffLng);
-    return d < 0.2 ? 0.5 : d;
+    const rounded=Math.round(d*10)/10;
+    return rounded < 0.2 ? 0.5 : rounded;
   }, [branch, dropoffLat, dropoffLng]);
 
   const maxRadiusKm = Number(settings?.max_driver_radius_km ?? 0);
@@ -392,7 +390,7 @@ export default function CheckoutPage() {
             </div>
           ) : (
             <div className="flex flex-col gap-2">
-              <MapPicker
+              <MapPicker editVersion={addressEditVersion}
                 lat={manualCoords.lat}
                 lng={manualCoords.lng}
                 address={manualAddress}
@@ -406,7 +404,7 @@ export default function CheckoutPage() {
               <input
                 type="text"
                 value={manualAddress}
-                onChange={(e) => setManualAddress(e.target.value)}
+                onChange={(e) => {setManualAddress(e.target.value);setPinTouched(false);setAddressEditVersion(version=>version+1);}}
                 placeholder="Alamat otomatis terisi dari peta..."
                 className="w-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant px-gutter-md py-2 font-body text-body-sm text-light-on-surface focus:border-ink focus:outline-none"
               />

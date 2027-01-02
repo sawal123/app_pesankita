@@ -309,10 +309,13 @@ export function printReceiptBrowser(payload: ReceiptPrintPayload): boolean {
   const win = window.open("", "_blank", "width=380,height=600");
   if (!win) return false;
 
+  const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[char]!);
   const itemsHtml = payload.items
     .map(
       (item) =>
-        `<div class="row"><span>${item.qty}x ${item.name}</span><span>${item.priceText}</span></div>`
+        `<div class="row"><span>${escape(item.qty)}x ${escape(item.name)}</span><span>${escape(item.priceText)}</span></div>`
     )
     .join("");
 
@@ -320,7 +323,7 @@ export function printReceiptBrowser(payload: ReceiptPrintPayload): boolean {
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Struk ${payload.orderCode} - ${payload.merchantName}</title>
+  <title>Struk ${escape(payload.orderCode)} - ${escape(payload.merchantName)}</title>
   <style>
     @page { size: ${widthMm}mm auto; margin: 2mm; }
     * { box-sizing: border-box; }
@@ -339,20 +342,20 @@ export function printReceiptBrowser(payload: ReceiptPrintPayload): boolean {
   </style>
 </head>
 <body>
-  <div class="center bold" style="font-size: 13px;">${payload.merchantName}</div>
-  <div class="center">${payload.branchName}</div>
-  <div class="center" style="font-size: 10px;">${payload.address}</div>
+  <div class="center bold" style="font-size: 13px;">${escape(payload.merchantName)}</div>
+  <div class="center">${escape(payload.branchName)}</div>
+  <div class="center" style="font-size: 10px;">${escape(payload.address)}</div>
   <div class="divider"></div>
-  <div class="row"><span>No. Order</span><span class="bold">${payload.orderCode}</span></div>
-  <div class="row"><span>Waktu</span><span>${payload.dateTime}</span></div>
-  ${payload.customerName ? `<div class="row"><span>Pembeli</span><span>${payload.customerName}</span></div>` : ""}
-  ${payload.paymentMethod ? `<div class="row"><span>Bayar</span><span>${payload.paymentMethod.toUpperCase()}</span></div>` : ""}
+  <div class="row"><span>No. Order</span><span class="bold">${escape(payload.orderCode)}</span></div>
+  <div class="row"><span>Waktu</span><span>${escape(payload.dateTime)}</span></div>
+  ${payload.customerName ? `<div class="row"><span>Pembeli</span><span>${escape(payload.customerName)}</span></div>` : ""}
+  ${payload.paymentMethod ? `<div class="row"><span>Bayar</span><span>${escape(payload.paymentMethod.toUpperCase())}</span></div>` : ""}
   <div class="divider"></div>
   ${itemsHtml}
   <div class="divider"></div>
-  <div class="row bold"><span>TOTAL</span><span>${payload.totalText}</span></div>
+  <div class="row bold"><span>TOTAL</span><span>${escape(payload.totalText)}</span></div>
   <div class="divider"></div>
-  <div class="center" style="margin-top: 6px;">${payload.settings.footerNote || "Terima Kasih sudah memesan melalui aplikasi Kita Pesan"}</div>
+  <div class="center" style="margin-top: 6px;">${escape(payload.settings.footerNote || "Terima Kasih sudah memesan melalui aplikasi Kita Pesan")}</div>
   <script>
     window.onload = function() {
       window.print();

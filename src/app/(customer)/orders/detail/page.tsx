@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
-import { supabase } from "@/lib/supabase/client";
+import { useLiveRefresh } from "@/lib/store/use-live-refresh";
 import {
   cancelCustomerOrder,
   getCustomerOrderById,
@@ -68,9 +68,8 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
-function TrackOrderContent() {
-  const searchParams = useSearchParams();
-  const orderId = searchParams.get("id") ?? "";
+function TrackOrderContent({orderId}:{orderId:string}) {
+  const searchParams=useSearchParams();
   const [order, setOrder] = useState<CustomerOrderRow | null>(null);
   const [loading, setLoading] = useState(true);
   const [cancelling, setCancelling] = useState(false);
@@ -94,33 +93,7 @@ function TrackOrderContent() {
     }
   }, [orderId]);
 
-  useEffect(() => {
-    if (!orderId) {
-      setLoading(false);
-      return;
-    }
-    loadOrder();
-
-    const channel = supabase
-      .channel(`track-order-${orderId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "orders",
-          filter: `id=eq.${orderId}`,
-        },
-        () => {
-          loadOrder();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [orderId, loadOrder]);
+  useLiveRefresh(()=>loadOrder(),{key:orderId||null,table:"orders",filter:`id=eq.${orderId}`,intervalMs:5000});
 
   useEffect(() => {
     getPublicPlatformSettings()
@@ -149,7 +122,7 @@ function TrackOrderContent() {
     }
   };
 
-  if (loading) {
+  if (loading && orderId) {
     return (
       <MobileShell className="items-center justify-center px-page-margin">
         <Loader2 className="w-8 h-8 animate-spin text-brand-gold" />
@@ -287,14 +260,14 @@ function TrackOrderContent() {
         {/* Live Map Tracker */}
         {order.status !== "cancelled" &&
         order.status !== "completed" &&
-        order.pickup_lat &&
-        order.pickup_lng &&
-        order.dropoff_lat &&
-        order.dropoff_lng ? (
-          <OrderTracker
+        order.pickup_lat != null &&
+        order.pickup_lng != null &&
+        order.dropoff_lat != null &&
+        order.dropoff_lng != null ? (
+          <OrderTracker key={`${order.id}:${order.driver_id??"none"}`}
             orderId={order.id}
             status={order.status}
-            hasDriver={Boolean(order.driver_id)}
+            driverId={order.driver_id}
             pickupLat={Number(order.pickup_lat)}
             pickupLng={Number(order.pickup_lng)}
             pickupLabel={order.branch?.merchants?.name || "Warung"}
@@ -598,12 +571,17 @@ function TrackOrderContent() {
   );
 }
 
+function OrderRoute() {
+  const id=useSearchParams().get("id")??"";
+  return <TrackOrderContent key={id} orderId={id}/>;
+}
+
 export default function TrackOrderPage() {
   return (
     <Suspense
       fallback={<div className="p-6 text-center text-sm">Memuat pesanan...</div>}
     >
-      <TrackOrderContent />
+      <OrderRoute />
     </Suspense>
   );
 }

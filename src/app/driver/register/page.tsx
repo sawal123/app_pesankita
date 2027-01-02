@@ -14,12 +14,15 @@ import {
   LogIn,
 } from "lucide-react";
 import { MobileShell } from "@/components/ui/MobileShell";
+import { DriverStateGate } from "@/components/driver/DriverStateGate";
 import { useDriverContext } from "@/lib/store/use-driver-context";
 import {
   registerOrResubmitDriver,
+  getMyDriverProfile,
   uploadDriverDocument,
 } from "@/lib/supabase/queries/driver";
 import type { VehicleType } from "@/types/database";
+import { canSubmitDriverApplication } from "@/lib/utils/driver-application";
 
 const STEPS = [
   { id: 1, label: "Data Diri", icon: User },
@@ -38,7 +41,7 @@ const DOC_FIELDS: { key: DocKey; label: string }[] = [
 
 export default function DriverRegisterWizardPage() {
   const router = useRouter();
-  const { user, profile, driver, loading: ctxLoading } = useDriverContext();
+  const { user, profile, driver, loading: ctxLoading, error: ctxError, reloadDriver } = useDriverContext();
 
   const [step, setStep] = useState(1);
   const [fullName, setFullName] = useState("");
@@ -116,6 +119,10 @@ export default function DriverRegisterWizardPage() {
 
     setSubmitting(true);
     try {
+      // Periksa ulang sebelum upload: admin dapat mengaktifkan akun saat form terbuka.
+      if (!canSubmitDriverApplication(await getMyDriverProfile(user.id))) {
+        throw new Error("Driver aktif atau ditangguhkan tidak dapat mendaftar ulang. Hubungi admin.");
+      }
       const [ktpUrl, simUrl, stnkUrl, selfieUrl] = await Promise.all([
         docFiles.ktp
           ? uploadDriverDocument(user.id, "ktp", docFiles.ktp)
@@ -163,6 +170,11 @@ export default function DriverRegisterWizardPage() {
     );
   }
 
+  if (ctxError) {
+    return <DriverStateGate loading={false} isAuthenticated={Boolean(user)} driver={driver}
+      requireActive={false} error={ctxError} onRetry={() => reloadDriver()} showNav={false} />;
+  }
+
   if (!user) {
     return (
       <MobileShell className="items-center justify-center px-page-margin">
@@ -182,6 +194,18 @@ export default function DriverRegisterWizardPage() {
           >
             Masuk Sekarang
           </Link>
+        </div>
+      </MobileShell>
+    );
+  }
+
+  if (!canSubmitDriverApplication(driver)) {
+    return (
+      <MobileShell className="items-center justify-center px-page-margin">
+        <div className="rounded-xl border border-light-outline-variant bg-light-surface-container-low p-gutter-xl text-center flex flex-col gap-gutter-md">
+          <h1 className="font-headline text-headline-md">Pendaftaran Ulang Tidak Tersedia</h1>
+          <p className="font-body text-body-sm">Akun Anda sudah aktif atau sedang ditangguhkan. Hubungi admin untuk perubahan data kendaraan atau dokumen.</p>
+          <Link href="/driver/status" className="rounded-full bg-brand-gold px-gutter-lg py-gutter-md font-label text-label-md">Lihat Status Driver</Link>
         </div>
       </MobileShell>
     );

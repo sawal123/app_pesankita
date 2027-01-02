@@ -1,9 +1,24 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Search, Navigation, Loader2, MapPin, Link2, Move, Check, X } from "lucide-react";
+import {
+  Search,
+  Navigation,
+  Loader2,
+  MapPin,
+  Link2,
+  Move,
+  Check,
+  X,
+} from "lucide-react";
 import "leaflet/dist/leaflet.css";
 import type L from "leaflet";
+import {
+  createLocationRequests,
+  validCoordinates,
+  MAP_TILE_URL,
+  MAP_ATTRIBUTION,
+} from "@/lib/utils/location";
 import { supabase } from "@/lib/supabase/client";
 
 export interface PickedLocation {
@@ -28,51 +43,6 @@ interface GeocodeFunctionResult {
   precision?: "house" | "street" | "area";
 }
 
-interface PhotonFeature {
-  geometry: { coordinates: [number, number] };
-  properties: {
-    osm_id?: number;
-    name?: string;
-    street?: string;
-    housenumber?: string;
-    district?: string;
-    city?: string;
-    county?: string;
-    state?: string;
-    country?: string;
-  };
-}
-
-function normalizeAddressQuery(raw: string): {
-  expanded: string;
-  withoutHouseNumber: string;
-} {
-  const expanded = raw
-    .replace(/\b(jln\.?|jl\.?)\s+/gi, "Jalan ")
-    .replace(/\b(gg\.?)\s+/gi, "Gang ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  const withoutHouseNumber = expanded
-    .replace(/\b(no\.?|nomor)\s*\d+[a-zA-Z]?\b/gi, "")
-    .replace(/\b(rt|rw)\.?\s*\d+\b/gi, "")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  return { expanded, withoutHouseNumber };
-}
-
-function formatPhotonLabel(p: PhotonFeature["properties"]): string {
-  const parts = [
-    p.name || p.street,
-    p.housenumber ? `No. ${p.housenumber}` : null,
-    p.district,
-    p.city || p.county,
-    p.state,
-  ].filter(Boolean);
-  return Array.from(new Set(parts)).join(", ");
-}
-
 interface Coords {
   lat: number;
   lng: number;
@@ -91,29 +61,6 @@ const COORD_PATTERNS: RegExp[] = [
 ];
 
 const HOUSE_NUMBER_PATTERN = /\b(?:no\.?|nomor)\s*(\d+[a-zA-Z]?)\b/i;
-
-async function fetchWithTimeout(
-  url: string,
-  timeoutMs: number,
-  parentSignal?: AbortSignal
-): Promise<Response> {
-  const controller = new AbortController();
-  const onParentAbort = () => controller.abort();
-  if (parentSignal) {
-    if (parentSignal.aborted) {
-      controller.abort();
-    } else {
-      parentSignal.addEventListener("abort", onParentAbort, { once: true });
-    }
-  }
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-    parentSignal?.removeEventListener("abort", onParentAbort);
-  }
-}
 
 function extractCoords(raw: string): Coords | null {
   if (!raw) return null;
@@ -148,7 +95,9 @@ function extractAddressLabel(raw: string): string | null {
 
   for (const line of lines) {
     if (/^https?:\/\//i.test(line)) continue;
-    const coordIndex = line.search(/\(?-?\d{1,3}\.\d{3,}\s*[,;]\s*-?\d{1,3}\.\d{3,}\)?/);
+    const coordIndex = line.search(
+      /\(?-?\d{1,3}\.\d{3,}\s*[,;]\s*-?\d{1,3}\.\d{3,}\)?/,
+    );
     const label = (coordIndex >= 0 ? line.slice(0, coordIndex) : line)
       .replace(/[(\s,;·|\-]+$/, "")
       .trim();
@@ -157,10 +106,16 @@ function extractAddressLabel(raw: string): string | null {
   return null;
 }
 
-function appendHouseNumber(address: string, houseNumber: string | null | undefined): string {
+function appendHouseNumber(
+  address: string,
+  houseNumber: string | null | undefined,
+): string {
   const trimmed = address.trim();
   if (!houseNumber) return trimmed;
-  const housePattern = new RegExp(`\\b(?:no\\.?|nomor)\\s*${houseNumber}\\b`, "i");
+  const housePattern = new RegExp(
+    `\\b(?:no\\.?|nomor)\\s*${houseNumber}\\b`,
+    "i",
+  );
   if (housePattern.test(trimmed)) return trimmed;
 
   const parts = trimmed.split(",");
@@ -177,6 +132,7 @@ interface MapPickerProps {
   address: string;
   onChange: (loc: PickedLocation) => void;
   heightClass?: string;
+  editVersion?: number;
 }
 
 export function MapPicker({
@@ -185,14 +141,19 @@ export function MapPicker({
   address,
   onChange,
   heightClass = "h-52",
+  editVersion = 0,
 }: MapPickerProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
+
   const coordsRef = useRef({ lat, lng });
-  coordsRef.current = { lat, lng };
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+    coordsRef.current = { lat, lng };
+  }, [onChange, lat, lng]);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searching, setSearching] = useState(false);
@@ -210,40 +171,58 @@ export function MapPicker({
     houseNumber?: string | null;
   } | null>(null);
   const desiredZoomRef = useRef(16);
+  const locationRequests = useRef(createLocationRequests());
+  useEffect(() => {
+    locationRequests.current.cancel();
+  }, [editVersion]);
+  const [locationError, setLocationError] = useState<string | null>(null);
+  useEffect(() => {
+    const requests = locationRequests.current;
+    return () => requests.cancel();
+  }, []);
   const houseNumberRef = useRef<string | null>(null);
 
   const reverseGeocode = async (
     nextLat: number,
     nextLng: number,
-    houseNumber?: string | null
+    houseNumber?: string | null,
   ) => {
+    if (!validCoordinates(nextLat, nextLng)) return;
+    const request = locationRequests.current.begin();
+    const fallback = `Titik Peta (${nextLat.toFixed(5)}, ${nextLng.toFixed(5)})`;
+    setLocationError(null);
+    setLocatingGps(false);
+    setRefining(false);
+    setSearchQuery("");
+    setSuggestions([]);
+    setShowDropdown(false);
     setReversing(true);
+    // Simpan titik pilihan segera; hasil jaringan hanya memperbarui label titik yang sama.
+    onChangeRef.current({ lat: nextLat, lng: nextLng, address: fallback });
     try {
-      const res = await fetchWithTimeout(
-        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${nextLat}&lon=${nextLng}&accept-language=id`,
-        5000
-      );
-      if (!res.ok) throw new Error("Reverse geocode gagal");
-      const data = (await res.json()) as { display_name?: string };
-      const resolvedAddress =
-        data.display_name ||
-        `Titik Peta (${nextLat.toFixed(5)}, ${nextLng.toFixed(5)})`;
+      const { data, error } = await supabase.functions.invoke("geocode", {
+        body: { mode: "reverse", lat: nextLat, lng: nextLng },
+        signal: request.signal,
+      });
+      if (!request.current()) return;
+      if (error || !data?.address)
+        throw new Error(
+          "Nama alamat belum tersedia. Isi alamat lengkap lalu konfirmasikan titiknya.",
+        );
       onChangeRef.current({
         lat: nextLat,
         lng: nextLng,
-        address: appendHouseNumber(resolvedAddress, houseNumber),
+        address: appendHouseNumber(data.address, houseNumber),
       });
-    } catch {
-      onChangeRef.current({
-        lat: nextLat,
-        lng: nextLng,
-        address: appendHouseNumber(
-          address || `Titik Peta (${nextLat.toFixed(5)}, ${nextLng.toFixed(5)})`,
-          houseNumber
-        ),
-      });
+    } catch (error) {
+      if (request.current())
+        setLocationError(
+          error instanceof Error
+            ? error.message
+            : "Nama alamat belum tersedia. Periksa titik peta.",
+        );
     } finally {
-      setReversing(false);
+      if (request.current()) setReversing(false);
     }
   };
 
@@ -257,15 +236,25 @@ export function MapPicker({
       const leaflet = (await import("leaflet")).default;
       if (!mounted || !mapContainerRef.current) return;
 
+      const start = validCoordinates(
+        coordsRef.current.lat,
+        coordsRef.current.lng,
+      )
+        ? coordsRef.current
+        : { lat: -6.2607, lng: 106.8131 };
+      if (!validCoordinates(coordsRef.current.lat, coordsRef.current.lng))
+        setLocationError(
+          "Titik alamat lama tidak valid. Pilih ulang titik pada peta.",
+        );
       mapInstance = leaflet.map(mapContainerRef.current, {
-        center: [lat, lng],
+        center: [start.lat, start.lng],
         zoom: 16,
         zoomControl: true,
       });
 
       leaflet
-        .tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-          attribution: "&copy; OpenStreetMap",
+        .tileLayer(MAP_TILE_URL, {
+          attribution: MAP_ATTRIBUTION,
           maxZoom: 19,
         })
         .addTo(mapInstance);
@@ -280,7 +269,7 @@ export function MapPicker({
       });
 
       const marker = leaflet
-        .marker([lat, lng], {
+        .marker([start.lat, start.lng], {
           draggable: true,
           icon: pinIcon,
         })
@@ -307,7 +296,11 @@ export function MapPicker({
       }, 200);
     }
 
-    initMap();
+    void initMap().catch(() =>
+      setLocationError(
+        "Peta belum dapat dimuat. Periksa koneksi dan buka ulang halaman.",
+      ),
+    );
 
     return () => {
       mounted = false;
@@ -317,144 +310,46 @@ export function MapPicker({
         markerRef.current = null;
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Sync external lat/lng changes (e.g. GPS or autocomplete selection)
   useEffect(() => {
-    if (mapRef.current && markerRef.current) {
+    if (validCoordinates(lat, lng) && mapRef.current && markerRef.current) {
       const current = markerRef.current.getLatLng();
       if (
         Math.abs(current.lat - lat) > 0.00001 ||
         Math.abs(current.lng - lng) > 0.00001
       ) {
         markerRef.current.setLatLng([lat, lng]);
-        mapRef.current.setView([lat, lng], desiredZoomRef.current, { animate: true });
+        mapRef.current.setView([lat, lng], desiredZoomRef.current, {
+          animate: true,
+        });
       }
     }
   }, [lat, lng]);
 
-  // Debounced address search (Photon -> Nominatim -> Supabase Edge Function `geocode`)
+  // Satu endpoint terautentikasi; tidak memakai autocomplete Nominatim publik.
   useEffect(() => {
-    const q = searchQuery.trim();
-    if (q.length < 3) {
-      setSuggestions([]);
-      setHasSearched(false);
-      setSearching(false);
-      return;
-    }
-
-    let cancelled = false;
+    const query = searchQuery.trim();
+    if (query.length < 3) return;
     const controller = new AbortController();
-
     const timer = setTimeout(async () => {
-      if (cancelled) return;
       setSearching(true);
       setHasSearched(false);
       try {
-        const { lat: biasLat, lng: biasLng } = coordsRef.current;
-        const { expanded, withoutHouseNumber } = normalizeAddressQuery(q);
-        const searchTerms = Array.from(
-          new Set([expanded, withoutHouseNumber].filter((t) => t.length >= 3))
-        );
-
-        let results: NominatimResult[] = [];
-
-        // 1. Try Photon (tolerates house numbers & biases to current map lat/lng)
-        for (const term of searchTerms) {
-          if (cancelled) break;
-          try {
-            const photonRes = await fetchWithTimeout(
-              `https://photon.komoot.io/api/?q=${encodeURIComponent(
-                term
-              )}&lat=${biasLat}&lon=${biasLng}&limit=6`,
-              4000,
-              controller.signal
-            );
-            if (!photonRes.ok) break;
-            const photonJson = (await photonRes.json()) as {
-              features?: PhotonFeature[];
-            };
-            const mapped = (photonJson.features ?? [])
-              .filter((f) => {
-                const c = f.properties.country?.toLowerCase();
-                return !c || c.includes("indonesia");
-              })
-              .map((f, idx) => ({
-                place_id: `photon-${f.properties.osm_id ?? idx}-${idx}`,
-                display_name: formatPhotonLabel(f.properties),
-                lat: String(f.geometry.coordinates[1]),
-                lon: String(f.geometry.coordinates[0]),
-                precision: f.properties.housenumber ? ("house" as const) : ("street" as const),
-              }))
-              .filter((r) => r.display_name.length > 0);
-
-            if (mapped.length > 0) {
-              results = mapped;
-              break;
-            }
-          } catch {
-            // Photon timeout / blocked — langsung lanjut ke Nominatim
-            break;
-          }
-        }
-
-        // 2. Fallback to Nominatim if Photon returned nothing or timed out
-        if (results.length === 0 && !cancelled) {
-          for (const term of searchTerms) {
-            if (cancelled) break;
-            try {
-              const nomRes = await fetchWithTimeout(
-                `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=id&limit=5&accept-language=id&q=${encodeURIComponent(
-                  term
-                )}`,
-                4500,
-                controller.signal
-              );
-              if (!nomRes.ok) break;
-              const nomData = (await nomRes.json()) as NominatimResult[];
-              if (nomData.length > 0) {
-                results = nomData.map((item) => ({
-                  ...item,
-                  precision: ["house", "building", "address", "place"].includes(
-                    item.addresstype ?? ""
-                  )
-                    ? ("house" as const)
-                    : ("street" as const),
-                }));
-                break;
-              }
-            } catch {
-              break;
-            }
-          }
-        }
-
-        // 3. Fallback terakhir: Supabase Edge Function `geocode` (server-side, lolos blokir/CORS browser)
-        if (results.length === 0 && !cancelled) {
-          try {
-            const edgePromise = supabase.functions.invoke("geocode", {
-              body: { query: q, lat: biasLat, lng: biasLng },
-            });
-            const timeoutPromise = new Promise<{ data: null; error: Error }>(
-              (resolve) =>
-                setTimeout(
-                  () => resolve({ data: null, error: new Error("timeout") }),
-                  5000
-                )
-            );
-            const { data, error } = await Promise.race([
-              edgePromise,
-              timeoutPromise,
-            ]);
-            const geo = !error ? (data as GeocodeFunctionResult | null) : null;
-            if (
-              geo &&
-              typeof geo.lat === "number" &&
-              typeof geo.lng === "number" &&
-              geo.address
-            ) {
-              results = [
+        const { data, error } = await supabase.functions.invoke("geocode", {
+          body: { query, ...coordsRef.current },
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        if (error)
+          throw new Error(
+            "Pencarian belum tersedia atau batas permintaan tercapai. Coba lagi sebentar, atau pilih pin secara manual.",
+          );
+        const geo = data as GeocodeFunctionResult;
+        setSuggestions(
+          validCoordinates(geo?.lat, geo?.lng) && geo.address
+            ? [
                 {
                   place_id: `edge-${geo.lat}-${geo.lng}`,
                   display_name: geo.address,
@@ -462,34 +357,27 @@ export function MapPicker({
                   lon: String(geo.lng),
                   precision: geo.precision === "house" ? "house" : "street",
                 },
-              ];
-            }
-          } catch {
-            // abaikan jika Edge Function tidak tersedia
-          }
-        }
-
-        if (!cancelled) {
-          setSuggestions(results);
-          setShowDropdown(true);
-          setHasSearched(true);
-        }
-      } catch {
-        if (!cancelled) {
+              ]
+            : [],
+        );
+        setShowDropdown(true);
+        setHasSearched(true);
+        setLocationError(null);
+      } catch (error) {
+        if (!controller.signal.aborted) {
           setSuggestions([]);
-          setShowDropdown(true);
           setHasSearched(true);
+          setLocationError(
+            error instanceof Error ? error.message : "Pencarian gagal.",
+          );
         }
       } finally {
-        if (!cancelled) setSearching(false);
+        if (!controller.signal.aborted) setSearching(false);
       }
-    }, 450);
-
+    }, 700);
     return () => {
-      cancelled = true;
       controller.abort();
       clearTimeout(timer);
-      setSearching(false);
     };
   }, [searchQuery]);
 
@@ -499,7 +387,7 @@ export function MapPicker({
       setPasteError(
         isShortMapLink(raw)
           ? "Link pendek Google Maps tidak bisa dibaca langsung. Buka link-nya sampai lokasi tampil, tahan titiknya, lalu salin koordinat (contoh: 3.59521, 98.67120)."
-          : "Koordinat tidak ditemukan. Salin teks lokasi dari Google Maps yang berisi angka seperti 3.59521, 98.67120."
+          : "Koordinat tidak ditemukan. Salin teks lokasi dari Google Maps yang berisi angka seperti 3.59521, 98.67120.",
       );
       return;
     }
@@ -515,8 +403,13 @@ export function MapPicker({
     setSuggestions([]);
     setSearchQuery("");
 
+    locationRequests.current.cancel();
     if (label) {
-      onChange({ lat: coords.lat, lng: coords.lng, address: appendHouseNumber(label, houseNumber) });
+      onChange({
+        lat: coords.lat,
+        lng: coords.lng,
+        address: appendHouseNumber(label, houseNumber),
+      });
     } else {
       reverseGeocode(coords.lat, coords.lng, houseNumber);
     }
@@ -527,6 +420,7 @@ export function MapPicker({
   const handleSelectSuggestion = async (item: NominatimResult) => {
     const nextLat = parseFloat(item.lat);
     const nextLng = parseFloat(item.lon);
+    if (!validCoordinates(nextLat, nextLng)) return;
     const query = searchQuery;
     const houseNumber = query.match(HOUSE_NUMBER_PATTERN)?.[1] ?? null;
     const finalAddress = appendHouseNumber(item.display_name, houseNumber);
@@ -541,45 +435,18 @@ export function MapPicker({
       address: finalAddress,
     });
 
-    // Hasil masih level jalan padahal ada nomor rumah: minta Edge Function
-    // `geocode` mengecek titik presisi (Photon -> Google bila perlu).
-    if (!houseNumber || item.precision === "house") return;
-
-    setRefining(true);
-    try {
-      const { data, error } = await supabase.functions.invoke("geocode", {
-        body: { query, lat: nextLat, lng: nextLng },
-      });
-      if (error) return;
-
-      const refined = data as GeocodeFunctionResult | null;
-      if (
-        refined?.precision !== "house" ||
-        typeof refined.lat !== "number" ||
-        typeof refined.lng !== "number"
-      ) {
-        return;
-      }
-
-      desiredZoomRef.current = 17;
-      setPinHint({ kind: "house", houseNumber });
-      onChange({
-        lat: refined.lat,
-        lng: refined.lng,
-        address: appendHouseNumber(refined.address ?? finalAddress, houseNumber),
-      });
-    } catch {
-      // Function belum di-deploy / offline: pertahankan hasil pencarian biasa.
-    } finally {
-      setRefining(false);
-    }
+    locationRequests.current.cancel();
+    setRefining(false);
   };
 
   const handleUseGps = () => {
     if (typeof navigator === "undefined" || !navigator.geolocation) return;
+    const request = locationRequests.current.begin();
     setLocatingGps(true);
+    setLocationError(null);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        if (!request.current()) return;
         const nextLat = pos.coords.latitude;
         const nextLng = pos.coords.longitude;
         setLocatingGps(false);
@@ -588,14 +455,45 @@ export function MapPicker({
         reverseGeocode(nextLat, nextLng);
       },
       () => {
+        if (!request.current()) return;
         setLocatingGps(false);
+        setLocationError(
+          "Lokasi belum tersedia. Izinkan GPS atau pilih titik pada peta.",
+        );
       },
-      { enableHighAccuracy: true, timeout: 8000 }
+      { enableHighAccuracy: true, timeout: 8000 },
     );
   };
 
   return (
     <div className="flex flex-col gap-2">
+      {locationError ? (
+        <p role="status" className="text-xs text-light-error">
+          {locationError}
+        </p>
+      ) : null}
+      <button
+        type="button"
+        onClick={() => {
+          locationRequests.current.cancel();
+          setReversing(false);
+          setRefining(false);
+          setLocatingGps(false);
+          const point = coordsRef.current;
+          if (validCoordinates(point.lat, point.lng)) {
+            onChangeRef.current({
+              ...point,
+              address:
+                address.trim() ||
+                `Titik Peta (${point.lat.toFixed(5)}, ${point.lng.toFixed(5)})`,
+            });
+            setPinHint({ kind: "manual" });
+          }
+        }}
+        className="rounded-full bg-brand-gold px-3 py-2 text-sm font-semibold text-on-brand-gold"
+      >
+        Konfirmasi titik pada peta
+      </button>
       {/* Search Bar + GPS */}
       <div className="relative">
         <div className="flex items-center gap-2">
@@ -608,7 +506,13 @@ export function MapPicker({
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setSuggestions([]);
+                setShowDropdown(false);
+                setSearching(false);
+                setHasSearched(false);
+              }}
               onFocus={() => {
                 if (suggestions.length > 0) setShowDropdown(true);
               }}
@@ -664,9 +568,13 @@ export function MapPicker({
               </button>
             ))}
           </div>
-        ) : showDropdown && hasSearched && !searching && searchQuery.trim().length >= 3 ? (
+        ) : showDropdown &&
+          hasSearched &&
+          !searching &&
+          searchQuery.trim().length >= 3 ? (
           <div className="absolute left-0 right-0 top-full mt-1 z-[1000] rounded-xl bg-light-surface-container-lowest border border-light-outline-variant shadow-lg p-3 text-xs text-light-on-surface-variant">
-            Jalan tidak ditemukan di peta. Coba ketik nama jalan tanpa nomor rumah, atau geser pin langsung di peta.
+            Jalan tidak ditemukan di peta. Coba ketik nama jalan tanpa nomor
+            rumah, atau geser pin langsung di peta.
           </div>
         ) : null}
       </div>
@@ -682,7 +590,9 @@ export function MapPicker({
           className="self-start inline-flex items-center gap-1 font-label text-label-sm text-light-primary underline underline-offset-2 cursor-pointer"
         >
           <Link2 className="w-3.5 h-3.5" />
-          {pasteOpen ? "Tutup tempel link Maps" : "Punya titik presisi? Tempel link Google Maps"}
+          {pasteOpen
+            ? "Tutup tempel link Maps"
+            : "Punya titik presisi? Tempel link Google Maps"}
         </button>
 
         {pasteOpen ? (
@@ -715,10 +625,13 @@ export function MapPicker({
               </button>
             </div>
             <p className="font-body text-[11px] text-light-on-surface-variant">
-              Buka Google Maps → pilih titik rumah → Bagikan/Salin → tempel teks atau link-nya di sini.
+              Buka Google Maps → pilih titik rumah → Bagikan/Salin → tempel teks
+              atau link-nya di sini.
             </p>
             {pasteError ? (
-              <p className="font-body text-[11px] text-light-error">{pasteError}</p>
+              <p className="font-body text-[11px] text-light-error">
+                {pasteError}
+              </p>
             ) : null}
           </div>
         ) : null}
@@ -746,8 +659,8 @@ export function MapPicker({
                     pinHint.houseNumber ? ` No. ${pinHint.houseNumber}` : ""
                   } — ongkir dihitung dari titik ini.`
                 : pinHint.kind === "house"
-                ? "Titik sudah sesuai lokasi. Cek sekali lagi sebelum menyimpan."
-                : "Titik dipilih manual. Pastikan pin tepat di atas rumah."}
+                  ? "Titik sudah sesuai lokasi. Cek sekali lagi sebelum menyimpan."
+                  : "Titik dipilih manual. Pastikan pin tepat di atas rumah."}
             </p>
           </div>
         ) : null}

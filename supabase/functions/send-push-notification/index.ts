@@ -2,7 +2,9 @@
 // Mengirim Push Notification via Firebase Cloud Messaging (FCM HTTP v1)
 // Dipanggil oleh trigger PostgreSQL (pg_net) saat order dibuat / berubah status / ditugaskan.
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+// @deno-types="npm:@types/web-push@3.6.4"
+import webpush from "npm:web-push@3.6.7";
+import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 
 interface ServiceAccount {
   project_id: string;
@@ -11,7 +13,7 @@ interface ServiceAccount {
 }
 
 interface OrderEventPayload {
-  event: "order_created" | "order_updated";
+  event: "order_created" | "order_updated" | "offer_created";
   order_id: string;
   order_code: string;
   status: string;
@@ -31,13 +33,17 @@ interface PushTarget {
 }
 
 function base64UrlEncode(data: Uint8Array | string): string {
-  const bytes =
-    typeof data === "string" ? new TextEncoder().encode(data) : data;
+  const bytes = typeof data === "string"
+    ? new TextEncoder().encode(data)
+    : data;
   let binary = "";
   for (let i = 0; i < bytes.length; i++) {
     binary += String.fromCharCode(bytes[i]);
   }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(
+    /=+$/,
+    "",
+  );
 }
 
 function pemToArrayBuffer(pem: string): ArrayBuffer {
@@ -63,7 +69,7 @@ async function getGoogleAccessToken(sa: ServiceAccount): Promise<string> {
       aud: "https://oauth2.googleapis.com/token",
       iat: now,
       exp: now + 3600,
-    })
+    }),
   );
 
   const keyData = pemToArrayBuffer(sa.private_key);
@@ -72,16 +78,18 @@ async function getGoogleAccessToken(sa: ServiceAccount): Promise<string> {
     keyData,
     { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
     false,
-    ["sign"]
+    ["sign"],
   );
 
   const signingInput = new TextEncoder().encode(`${header}.${claim}`);
   const signature = await crypto.subtle.sign(
     "RSASSA-PKCS1-v1_5",
     cryptoKey,
-    signingInput
+    signingInput,
   );
-  const jwt = `${header}.${claim}.${base64UrlEncode(new Uint8Array(signature))}`;
+  const jwt = `${header}.${claim}.${
+    base64UrlEncode(new Uint8Array(signature))
+  }`;
 
   const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -109,42 +117,47 @@ async function sendFcmMessage(
   body: string,
   route: string,
   orderId: string,
-  urgent = false
+  urgent = false,
+  ttlSeconds = 1800,
 ): Promise<{ ok: boolean; unregistered?: boolean; error?: string }> {
   // Untuk notifikasi mendesak (Warung & Driver): kirim data-only high priority
   // agar Android selalu memanggil KitaPesanMessagingService.onMessageReceived()
   // dan memutar dering jalur ALARM walau HP dalam mode senyap/background.
   const messagePayload = urgent
     ? {
-        token: deviceToken,
-        data: {
-          title,
-          body,
-          route,
-          order_id: orderId,
-          urgent: "true",
-        },
-        android: {
-          priority: "high",
-        },
-      }
+      token: deviceToken,
+      data: {
+        title,
+        body,
+        route,
+        order_id: orderId,
+        urgent: "true",
+      },
+      android: {
+        priority: "high",
+        ttl: `${ttlSeconds}s`,
+        collapse_key: orderId,
+      },
+    }
     : {
-        token: deviceToken,
-        notification: { title, body },
-        data: {
-          route,
-          order_id: orderId,
-          urgent: "false",
+      token: deviceToken,
+      notification: { title, body },
+      data: {
+        route,
+        order_id: orderId,
+        urgent: "false",
+      },
+      android: {
+        priority: "high",
+        ttl: `${ttlSeconds}s`,
+        collapse_key: orderId,
+        notification: {
+          channel_id: "orders",
+          sound: "default",
+          default_vibrate_timings: true,
         },
-        android: {
-          priority: "high",
-          notification: {
-            channel_id: "orders",
-            sound: "default",
-            default_vibrate_timings: true,
-          },
-        },
-      };
+      },
+    };
 
   const res = await fetch(
     `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`,
@@ -157,247 +170,305 @@ async function sendFcmMessage(
       body: JSON.stringify({
         message: messagePayload,
       }),
-    }
+      signal: AbortSignal.timeout(10000),
+    },
   );
 
   if (res.ok) return { ok: true };
 
   const errText = await res.text();
-  const unregistered =
-    res.status === 404 ||
-    errText.includes("UNREGISTERED") ||
-    errText.includes("INVALID_ARGUMENT");
+  const unregistered = errText.includes("UNREGISTERED");
   return { ok: false, unregistered, error: errText };
+}
+
+interface PushJob {
+  id: string;
+  lease_token: string;
+  expires_at: string;
+  payload: OrderEventPayload & {
+    event: "order_created" | "order_updated" | "offer_created";
+    offer_id?: string;
+    offered_at?: string;
+  };
 }
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") {
     return new Response("Method Not Allowed", { status: 405 });
   }
-
-  const expectedSecret = Deno.env.get("PUSH_WEBHOOK_SECRET") ?? "";
-  const providedSecret = req.headers.get("x-push-secret") ?? "";
-  if (!expectedSecret || providedSecret !== expectedSecret) {
-    return new Response(JSON.stringify({ error: "Unauthorized" }), {
-      status: 401,
-      headers: { "Content-Type": "application/json" },
-    });
+  const secret = Deno.env.get("PUSH_WEBHOOK_SECRET");
+  if (!secret || req.headers.get("x-push-secret") !== secret) {
+    return new Response("Unauthorized", { status: 401 });
   }
-
-  const rawSa = Deno.env.get("FIREBASE_SERVICE_ACCOUNT_JSON") ?? "";
-  if (!rawSa) {
-    return new Response(
-      JSON.stringify({ error: "FIREBASE_SERVICE_ACCOUNT_JSON belum disetel" }),
-      { status: 500, headers: { "Content-Type": "application/json" } }
-    );
-  }
-
-  let serviceAccount: ServiceAccount;
-  try {
-    serviceAccount = JSON.parse(rawSa) as ServiceAccount;
-  } catch {
-    return new Response(
-      JSON.stringify({ error: "FIREBASE_SERVICE_ACCOUNT_JSON bukan JSON valid" }),
-      { status: 500, headers: { "Content-Type": "application/json" } }
-    );
-  }
-
-  const payload = (await req.json()) as OrderEventPayload;
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
   );
-
-  const targets: PushTarget[] = [];
-
-  // 1. Order baru masuk -> Notifikasi ke Pemilik Warung
-  if (payload.event === "order_created" && payload.branch_id) {
-    const { data: branch } = await supabase
-      .from("merchant_branches")
-      .select("branch_name, merchants(owner_id, name)")
-      .eq("id", payload.branch_id)
-      .maybeSingle();
-
-    const merchantObj = Array.isArray(branch?.merchants)
-      ? branch?.merchants[0]
-      : branch?.merchants;
-    const ownerId = (merchantObj as { owner_id?: string } | null)?.owner_id;
-
-    if (ownerId) {
-      targets.push({
-        userIds: [ownerId],
-        title: "Pesanan Baru Masuk!",
-        body: `Pesanan ${payload.order_code} menunggu konfirmasi warung.`,
-        route: "/merchant",
-        urgent: true,
-      });
+  let job: PushJob | null = null;
+  try {
+    const { job_id } = await req.json() as { job_id?: string };
+    if (!job_id || !/^[0-9a-f-]{36}$/i.test(job_id)) {
+      return new Response("Invalid job", { status: 400 });
     }
-  }
-
-  // 2. Order diterima warung (cooking / ready) & belum ada driver -> Notifikasi ke Driver Online & Aktif
-  const becameAvailableForDriver =
-    payload.event === "order_updated" &&
-    !payload.driver_id &&
-    (payload.status === "cooking" || payload.status === "ready") &&
-    payload.status !== payload.old_status;
-
-  if (becameAvailableForDriver) {
-    const { data: settings } = await supabase
-      .from("platform_settings")
-      .select("driver_min_deposit")
-      .eq("id", 1)
-      .maybeSingle();
-
-    const minDeposit = Number(settings?.driver_min_deposit ?? 0);
-
-    const { data: onlineDrivers } = await supabase
-      .from("drivers")
-      .select("user_id, wallet_balance")
-      .eq("status", "active")
-      .eq("is_online", true);
-
-    const eligibleUserIds = (onlineDrivers ?? [])
-      .filter((d) => Number(d.wallet_balance ?? 0) >= minDeposit)
-      .map((d) => d.user_id)
-      .filter(Boolean);
-
-    if (eligibleUserIds.length > 0) {
-      targets.push({
-        userIds: eligibleUserIds,
-        title: "Order Baru Siap Diambil!",
-        body: `Pesanan ${payload.order_code} sudah siap diambil. Tap untuk buka & klaim order.`,
-        route: "/driver",
-        urgent: true,
-      });
+    const claimed = await supabase.rpc("claim_push_job", { p_job_id: job_id });
+    if (claimed.error) throw claimed.error;
+    if (!claimed.data?.id) {
+      return Response.json({ skipped: true }, { status: 202 });
     }
-  }
-
-  // 3. Driver ditugaskan -> Notifikasi ke Customer & Driver yang ditugaskan
-  if (
-    payload.event === "order_updated" &&
-    payload.driver_id &&
-    payload.driver_id !== payload.old_driver_id
-  ) {
-    targets.push({
-      userIds: [payload.customer_id],
-      title: "Driver Ditemukan!",
-      body: `Driver sedang menuju warung untuk pesanan ${payload.order_code}.`,
-      route: `/orders/detail?id=${payload.order_id}`,
-    });
-
-    const { data: assignedDriver } = await supabase
-      .from("drivers")
-      .select("user_id")
-      .eq("id", payload.driver_id)
-      .maybeSingle();
-
-    if (assignedDriver?.user_id) {
-      targets.push({
-        userIds: [assignedDriver.user_id],
-        title: "Pesanan Ditugaskan ke Anda!",
-        body: `Segera proses pesanan ${payload.order_code} di menu Pengantaran Aktif.`,
-        route: "/driver/active",
-        urgent: true,
-      });
-    }
-  }
-
-  // 4. Perubahan status ke Customer (cooking, ready, delivering, completed, cancelled)
-  if (
-    payload.event === "order_updated" &&
-    payload.status !== payload.old_status
-  ) {
-    const statusMap: Record<string, { title: string; body: string }> = {
-      cooking: {
-        title: "Pesanan Sedang Dimasak",
-        body: `Warung menerima pesanan ${payload.order_code} Anda.`,
-      },
-      ready: {
-        title: "Pesanan Siap Diambil Driver",
-        body: `Pesanan ${payload.order_code} sudah siap di warung.`,
-      },
-      delivering: {
-        title: "Pesanan Sedang Diantar!",
-        body: `Driver sedang dalam perjalanan mengantar ${payload.order_code}.`,
-      },
-      completed: {
-        title: "Pesanan Selesai!",
-        body: `Terima kasih telah memesan di Kita Pesan (${payload.order_code}).`,
-      },
-      cancelled: {
-        title: "Pesanan Dibatalkan",
-        body: `Pesanan ${payload.order_code} telah dibatalkan.`,
-      },
-    };
-
-    const msg = statusMap[payload.status];
-    if (msg) {
-      targets.push({
-        userIds: [payload.customer_id],
-        title: msg.title,
-        body: msg.body,
-        route: `/orders/detail?id=${payload.order_id}`,
-      });
-    }
-  }
-
-  if (targets.length === 0) {
-    return new Response(JSON.stringify({ sent: 0 }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
-
-  const allUserIds = Array.from(new Set(targets.flatMap((t) => t.userIds)));
-  const { data: tokenRows } = await supabase
-    .from("device_tokens")
-    .select("user_id, token")
-    .in("user_id", allUserIds);
-
-  if (!tokenRows || tokenRows.length === 0) {
-    return new Response(JSON.stringify({ sent: 0, reason: "no_tokens" }), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
-
-  const accessToken = await getGoogleAccessToken(serviceAccount);
-  let sentCount = 0;
-  const staleTokens: string[] = [];
-
-  for (const target of targets) {
-    const targetSet = new Set(target.userIds);
-    const matchingTokens = tokenRows
-      .filter((r) => targetSet.has(r.user_id))
-      .map((r) => r.token);
-
-    for (const token of matchingTokens) {
-      const result = await sendFcmMessage(
-        serviceAccount.project_id,
-        accessToken,
-        token,
-        target.title,
-        target.body,
-        target.route,
-        payload.order_id,
-        Boolean(target.urgent)
-      );
-      if (result.ok) {
-        sentCount++;
-      } else if (result.unregistered) {
-        staleTokens.push(token);
-      } else {
-        console.error("FCM send error:", result.error);
+    job = claimed.data as PushJob;
+    const payload = job.payload;
+    const targets: PushTarget[] = [];
+    const orderResult = await supabase.from("orders").select(
+      "id,order_code,status,customer_id,branch_id,driver_id",
+    ).eq("id", payload.order_id).maybeSingle();
+    if (orderResult.error) throw orderResult.error;
+    const order = orderResult.data;
+    if (!order) throw new Error("Order not found");
+    if (payload.event === "offer_created") {
+      const offered = await supabase.from("order_offers").select(
+        "id,status,offered_at,expires_at,driver_id,order_id",
+      ).eq("id", payload.offer_id).maybeSingle();
+      if (offered.error) throw offered.error;
+      const offer = offered.data;
+      if (
+        offer?.status === "offered" && offer.order_id === order.id &&
+        !order.driver_id &&
+        ["cooking", "ready"].includes(order.status) &&
+        Date.parse(offer.expires_at) > Date.now() &&
+        Date.parse(offer.offered_at) === Date.parse(payload.offered_at ?? "")
+      ) {
+        const driver = await supabase.from("drivers").select("user_id").eq(
+          "id",
+          offer.driver_id,
+        ).eq("status", "active").eq("is_online", true).maybeSingle();
+        if (driver.error) throw driver.error;
+        if (driver.data) {
+          targets.push({
+            userIds: [driver.data.user_id],
+            title: "Tawaran Pengantaran Baru",
+            body:
+              `Pesanan ${order.order_code} ditawarkan khusus untuk Anda. Segera beri jawaban.`,
+            route: "/driver",
+            urgent: true,
+          });
+        }
+      }
+    } else if (
+      payload.event === "order_created" && order.status === "pending" &&
+      order.branch_id
+    ) {
+      const branch = await supabase.from("merchant_branches").select(
+        "merchants(owner_id)",
+      ).eq("id", order.branch_id).maybeSingle();
+      if (branch.error) throw branch.error;
+      const merchant = Array.isArray(branch.data?.merchants)
+        ? branch.data.merchants[0]
+        : branch.data?.merchants;
+      const owner = (merchant as { owner_id?: string } | null)?.owner_id;
+      if (owner) {
+        targets.push({
+          userIds: [owner],
+          title: "Pesanan Baru Masuk!",
+          body: `Pesanan ${order.order_code} menunggu konfirmasi warung.`,
+          route: "/merchant",
+          urgent: true,
+        });
+      }
+    } else if (payload.event === "order_updated") {
+      if (
+        order.driver_id && order.driver_id === payload.driver_id &&
+        payload.driver_id !== payload.old_driver_id &&
+        !["completed", "cancelled"].includes(order.status)
+      ) {
+        targets.push({
+          userIds: [order.customer_id],
+          title: "Driver Ditemukan!",
+          body: `Driver sedang menuju warung untuk ${order.order_code}.`,
+          route: `/orders/detail?id=${order.id}`,
+        });
+        const driver = await supabase.from("drivers").select("user_id").eq(
+          "id",
+          order.driver_id,
+        ).maybeSingle();
+        if (driver.error) throw driver.error;
+        if (driver.data) {
+          targets.push({
+            userIds: [driver.data.user_id],
+            title: "Pesanan Ditugaskan ke Anda",
+            body: `Segera proses pesanan ${order.order_code}.`,
+            route: "/driver/active",
+            urgent: true,
+          });
+        }
+      }
+      if (
+        payload.status !== payload.old_status && order.status === payload.status
+      ) {
+        const labels: Record<string, string> = {
+          cooking: "Pesanan Sedang Dimasak",
+          ready: "Pesanan Siap Diambil Driver",
+          delivering: "Pesanan Sedang Diantar",
+          completed: "Pesanan Selesai",
+          cancelled: "Pesanan Dibatalkan",
+        };
+        if (labels[order.status]) {
+          targets.push({
+            userIds: [order.customer_id],
+            title: labels[order.status],
+            body: `Kabar terbaru untuk pesanan ${order.order_code}.`,
+            route: `/orders/detail?id=${order.id}`,
+          });
+        }
       }
     }
+    const userIds = [...new Set(targets.flatMap((t) => t.userIds))];
+    const activeProfiles = userIds.length
+      ? await supabase.from("profiles").select("id").in("id", userIds).eq(
+        "is_blocked",
+        false,
+      ).is("deleted_at", null)
+      : { data: [], error: null };
+    if (activeProfiles.error) throw activeProfiles.error;
+    const active = new Set((activeProfiles.data ?? []).map((p) => p.id));
+    const [native, web] = active.size
+      ? await Promise.all([
+        supabase.from("device_tokens").select("user_id,token").in("user_id", [
+          ...active,
+        ]),
+        supabase.from("web_push_subscriptions").select(
+          "id,user_id,endpoint,p256dh,auth_key",
+        ).in("user_id", [...active]),
+      ])
+      : [{ data: [], error: null }, { data: [], error: null }];
+    if (native.error) throw native.error;
+    if (web.error) throw web.error;
+    const errors: string[] = [];
+    const nativeRows = native.data ?? [];
+    const webRows = web.data ?? [];
+    let account: ServiceAccount | undefined;
+    let accessToken = "";
+    if (nativeRows.length) {
+      try {
+        account = JSON.parse(
+          Deno.env.get("FIREBASE_SERVICE_ACCOUNT_JSON") ?? "",
+        ) as ServiceAccount;
+        accessToken = await getGoogleAccessToken(account);
+      } catch {
+        errors.push("Konfigurasi/koneksi FCM belum tersedia.");
+      }
+    }
+    const vapid = {
+      subject: Deno.env.get("WEB_PUSH_VAPID_SUBJECT") ?? "",
+      publicKey: Deno.env.get("WEB_PUSH_VAPID_PUBLIC_KEY") ?? "",
+      privateKey: Deno.env.get("WEB_PUSH_VAPID_PRIVATE_KEY") ?? "",
+    };
+    let sent = 0;
+    const ttl = Math.min(
+      1800,
+      Math.max(0, Math.floor((Date.parse(job.expires_at) - Date.now()) / 1000)),
+    );
+    for (const target of targets) {
+      if (ttl <= 0) break;
+      for (
+        const token of nativeRows.filter((t) =>
+          target.userIds.includes(t.user_id)
+        )
+      ) {
+        if (!account || !accessToken) continue;
+        try {
+          const result = await sendFcmMessage(
+            account.project_id,
+            accessToken,
+            token.token,
+            target.title,
+            target.body,
+            target.route,
+            order.id,
+            target.urgent,
+            ttl,
+          );
+          if (result.ok) sent++;
+          else if (result.unregistered) {
+            const removed = await supabase.from("device_tokens").delete().eq(
+              "token",
+              token.token,
+            );
+            if (removed.error) throw removed.error;
+          } else errors.push("FCM mengembalikan kegagalan sementara.");
+        } catch {
+          errors.push("Koneksi FCM gagal.");
+        }
+      }
+      for (
+        const subscription of webRows.filter((t) =>
+          target.userIds.includes(t.user_id)
+        )
+      ) {
+        try {
+          // Allowlist yang sama dengan RPC: endpoint user tidak boleh menjadi SSRF.
+          const endpoint = new URL(subscription.endpoint);
+          if (
+            endpoint.protocol !== "https:" || endpoint.port ||
+            endpoint.username || endpoint.password ||
+            !/^(fcm\.googleapis\.com|([a-z0-9-]+\.)*push\.services\.mozilla\.com|([a-z0-9-]+\.)*notify\.windows\.com|web\.push\.apple\.com)$/
+              .test(endpoint.hostname)
+          ) throw new Error("Endpoint tidak valid");
+          const details = webpush.generateRequestDetails(
+            {
+              endpoint: subscription.endpoint,
+              keys: {
+                p256dh: subscription.p256dh,
+                auth: subscription.auth_key,
+              },
+            },
+            JSON.stringify({
+              title: target.title,
+              body: target.body,
+              route: target.route,
+              urgent: target.urgent,
+              tag: job.id,
+              expires_at: job.expires_at,
+            }),
+            { vapidDetails: vapid, TTL: ttl, urgency: "high" },
+          );
+          const result = await fetch(details.endpoint, {
+            method: "POST",
+            headers: details.headers,
+            body: new Uint8Array(details.body ?? []),
+            redirect: "error",
+            signal: AbortSignal.timeout(10000),
+          });
+          if (result.ok) sent++;
+          else if (result.status === 404 || result.status === 410) {
+            const removed = await supabase.from("web_push_subscriptions")
+              .delete().eq("id", subscription.id);
+            if (removed.error) throw removed.error;
+          } else {errors.push(
+              "Layanan Web Push belum berhasil menerima notifikasi.",
+            );}
+        } catch {
+          errors.push("Pengiriman Web Push gagal.");
+        }
+      }
+    }
+    const finished = await supabase.rpc("finish_push_job", {
+      p_job_id: job.id,
+      p_lease_token: job.lease_token,
+      p_error: errors.length ? errors.join(" ") : null,
+    });
+    if (finished.error) throw finished.error;
+    return Response.json({ sent, retry: errors.length > 0 }, {
+      status: errors.length ? 503 : 200,
+    });
+  } catch (err) {
+    console.error("Push job failed:", job?.id, err);
+    if (job) {
+      await supabase.rpc("finish_push_job", {
+        p_job_id: job.id,
+        p_lease_token: job.lease_token,
+        p_error: "Pengiriman belum berhasil. Akan dicoba kembali.",
+      });
+    }
+    return new Response("Pengiriman tertunda", { status: 503 });
   }
-
-  if (staleTokens.length > 0) {
-    await supabase.from("device_tokens").delete().in("token", staleTokens);
-  }
-
-  return new Response(
-    JSON.stringify({ sent: sentCount, cleaned: staleTokens.length }),
-    { status: 200, headers: { "Content-Type": "application/json" } }
-  );
 });

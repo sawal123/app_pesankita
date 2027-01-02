@@ -19,16 +19,18 @@ import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { DriverStateGate } from "@/components/driver/DriverStateGate";
 import { useDriverContext } from "@/lib/store/use-driver-context";
+import { useLiveDriverRefresh } from "@/lib/store/use-live-driver-refresh";
 import { supabase } from "@/lib/supabase/client";
 import {
   completeDriverDelivery,
   confirmOrderPayment,
   getDriverActiveOrder,
   startOrderDelivery,
-  updateMyDriverLocation,
   type DriverOrderRow,
 } from "@/lib/supabase/queries/driver";
 import { createWhatsAppLink, formatIDR } from "@/lib/utils/format";
+import { currentLocation } from "@/lib/utils/driver-location";
+import { freshLocation } from "@/lib/utils/location";
 import { haversineKm } from "@/lib/utils/distance";
 
 function extractErrorMsg(err: unknown, fallback: string): string {
@@ -46,6 +48,7 @@ function extractErrorMsg(err: unknown, fallback: string): string {
 }
 
 export default function DriverActiveDeliveryPage() {
+  const {location}=useDriverContext();
   const {
     user,
     driver,
@@ -54,22 +57,23 @@ export default function DriverActiveDeliveryPage() {
     reloadDriver,
   } = useDriverContext();
 
-  const [order, setOrder] = useState<DriverOrderRow | null>(null);
-  const [loadingOrder, setLoadingOrder] = useState(true);
+  const driverId = driver?.id;
+  const [orderSnapshot, setOrderSnapshot] = useState<{ ownerId?: string; order: DriverOrderRow | null }>({ order: null });
+  const order = orderSnapshot.ownerId === driverId ? orderSnapshot.order : null;
+  const setOrder = useCallback((value: DriverOrderRow | null) => {
+    setOrderSnapshot({ ownerId: driverId, order: value });
+  }, [driverId]);
+  const [loadingOrderState, setLoadingOrder] = useState(true);
+  const loadingOrder = loadingOrderState || orderSnapshot.ownerId !== driverId;
   const [submitting, setSubmitting] = useState(false);
   const [confirmingPayment, setConfirmingPayment] = useState(false);
   const [completedFee, setCompletedFee] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [gpsStatus, setGpsStatus] = useState<
-    "idle" | "tracking" | "denied" | "unsupported"
-  >("idle");
-  const [driverCoords, setDriverCoords] = useState<{
-    lat: number;
-    lng: number;
-  } | null>(null);
-  const [maxCompleteRadiusM, setMaxCompleteRadiusM] = useState<number>(20);
-  const lastBroadcastAtRef = useRef(0);
-  const lastDbSyncAtRef = useRef(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const driverCoords=freshLocation(location.fix)?location.fix:null;
+  const gpsStatus=driverCoords?"tracking":location.error?"denied":"idle";
+  const [maxCompleteRadiusM,setMaxCompleteRadiusM]=useState<number>(20);
+  const orderRequestId = useRef(0);
 
   useEffect(() => {
     supabase
@@ -89,96 +93,34 @@ export default function DriverActiveDeliveryPage() {
   }, []);
 
   const loadActiveOrder = useCallback(
-    async (silent = false) => {
-      if (!driver) return;
+    async (silent = false, signal?: AbortSignal) => {
+      if (!driverId) return;
+      const version = ++orderRequestId.current;
       if (!silent) setLoadingOrder(true);
-      setErrorMsg(null);
       try {
-        const data = await getDriverActiveOrder(driver.id);
+        const data = await getDriverActiveOrder(driverId);
+        if (signal?.aborted || version !== orderRequestId.current) return;
         setOrder(data);
+        if (data) setCompletedFee(null);
+        setLoadError(null);
       } catch (err) {
-        setErrorMsg(
-          err instanceof Error ? err.message : "Gagal memuat pengantaran aktif."
-        );
+        if (signal?.aborted || version !== orderRequestId.current) return;
+        setOrderSnapshot(prev => prev.ownerId === driverId ? prev : { ownerId: driverId, order: null });
+        setLoadError(extractErrorMsg(err, "Gagal memuat pengantaran aktif."));
       } finally {
-        setLoadingOrder(false);
+        if (!signal?.aborted && version === orderRequestId.current) setLoadingOrder(false);
       }
     },
-    [driver]
+    [driverId, setOrder]
   );
 
-  useEffect(() => {
-    if (driver && driver.status === "active") {
-      loadActiveOrder();
-    }
-  }, [driver, loadActiveOrder]);
-
-  // Kirim koordinat GPS driver secara realtime ke pelanggan selama order aktif
-  useEffect(() => {
-    if (
-      !order ||
-      !["cooking", "ready", "delivering"].includes(order.status)
-    ) {
-      setGpsStatus("idle");
-      return;
-    }
-
-    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
-      setGpsStatus("unsupported");
-      return;
-    }
-
-    const channel = supabase.channel(`order-tracking-${order.id}`, {
-      config: { broadcast: { self: false } },
-    });
-    let subscribed = false;
-    channel.subscribe((status) => {
-      if (status === "SUBSCRIBED") subscribed = true;
-    });
-
-    const handleCoords = (lat: number, lng: number) => {
-      setGpsStatus("tracking");
-      setDriverCoords({ lat, lng });
-      const now = Date.now();
-
-      if (subscribed && now - lastBroadcastAtRef.current >= 4000) {
-        lastBroadcastAtRef.current = now;
-        channel.send({
-          type: "broadcast",
-          event: "driver_location",
-          payload: { lat, lng, ts: now },
-        });
-      }
-
-      if (now - lastDbSyncAtRef.current >= 12000) {
-        lastDbSyncAtRef.current = now;
-        updateMyDriverLocation(lat, lng).catch(() => {
-          // Abaikan error jaringan sementara agar tracking tetap berjalan
-        });
-      }
-    };
-
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        handleCoords(pos.coords.latitude, pos.coords.longitude);
-      },
-      (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          setGpsStatus("denied");
-        }
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 5000,
-        timeout: 15000,
-      }
-    );
-
-    return () => {
-      navigator.geolocation.clearWatch(watchId);
-      supabase.removeChannel(channel);
-    };
-  }, [order?.id, order?.status]);
+  useLiveDriverRefresh(signal => {
+    if (!submitting && !confirmingPayment) return loadActiveOrder(true, signal);
+  }, {
+    key: driverId && driver?.status === "active" ? `active-${driverId}` : null,
+    table: "orders",
+    filter: `driver_id=eq.${driverId}`,
+  });
 
   const handleStartDelivery = async () => {
     if (!order) return;
@@ -231,46 +173,18 @@ export default function DriverActiveDeliveryPage() {
 
   const isWithinCompleteRadius =
     maxCompleteRadiusM <= 0 ||
-    (distanceToDropoffM !== null && distanceToDropoffM <= maxCompleteRadiusM);
+    (driverCoords !== null && driverCoords.accuracy <= Math.max(50,maxCompleteRadiusM) && distanceToDropoffM !== null && distanceToDropoffM <= maxCompleteRadiusM);
 
   const handleCompleteDelivery = async () => {
     if (!order) return;
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      let latestCoords = driverCoords;
-      if (
-        maxCompleteRadiusM > 0 &&
-        typeof navigator !== "undefined" &&
-        "geolocation" in navigator
-      ) {
-        try {
-          const freshPos = await new Promise<GeolocationPosition>(
-            (resolve, reject) =>
-              navigator.geolocation.getCurrentPosition(resolve, reject, {
-                enableHighAccuracy: true,
-                maximumAge: 3000,
-                timeout: 6000,
-              })
-          );
-          latestCoords = {
-            lat: freshPos.coords.latitude,
-            lng: freshPos.coords.longitude,
-          };
-          setDriverCoords(latestCoords);
-        } catch {
-          // Gunakan koordinat terakhir dari watchPosition jika fresh GPS timeout
-        }
-      }
-
-      if (maxCompleteRadiusM > 0 && !latestCoords) {
-        throw new Error(
-          "Lokasi GPS Anda belum terdeteksi. Aktifkan izin lokasi HP lalu coba lagi."
-        );
-      }
-
+      const latestCoords=maxCompleteRadiusM>0?await currentLocation():null;
+      if(maxCompleteRadiusM>0 && !freshLocation(latestCoords,30000,Math.max(50,maxCompleteRadiusM)))throw new Error("GPS belum cukup akurat. Perbarui GPS di tempat terbuka.");
       const fee = Number(order.delivery_fee ?? 0);
       await completeDriverDelivery(order.id, latestCoords);
+      orderRequestId.current++;
       setCompletedFee(fee);
       setOrder(null);
       await reloadDriver();
@@ -331,9 +245,11 @@ export default function DriverActiveDeliveryPage() {
       </header>
 
       <main className="px-page-margin py-gutter-lg flex flex-col gap-gutter-xl">
-        {errorMsg ? (
+        {location.error?<p role="status" className="text-sm text-light-error">{location.error}</p>:null}
+        <button type="button" onClick={()=>void location.refresh().catch(error=>setErrorMsg(extractErrorMsg(error,"GPS belum tersedia.")))} className="text-sm rounded-full border px-3 py-2">Perbarui GPS</button>
+        {errorMsg || loadError ? (
           <div className="rounded-xl bg-light-error-container text-light-on-error-container px-gutter-md py-gutter-sm font-body text-body-sm">
-            {errorMsg}
+            {errorMsg || loadError}
           </div>
         ) : null}
 
@@ -564,7 +480,7 @@ export default function DriverActiveDeliveryPage() {
             {order.status !== "delivering" ? (
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || order.status !== "ready"}
                 onClick={handleStartDelivery}
                 className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-brand-gold text-on-brand-gold py-gutter-md font-label text-label-lg cursor-pointer active:scale-95 transition-transform disabled:opacity-60"
               >
@@ -573,7 +489,7 @@ export default function DriverActiveDeliveryPage() {
                 ) : (
                   <CheckCircle2 className="w-5 h-5" />
                 )}
-                Pesanan Diambil &amp; Mulai Antar
+                {order.status === "ready" ? "Pesanan Diambil & Mulai Antar" : "Menunggu Warung Menyiapkan Pesanan"}
               </button>
             ) : (
               <div className="flex flex-col gap-gutter-sm">

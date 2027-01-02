@@ -16,6 +16,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(DriverLocationPlugin.class);
         super.onCreate(savedInstanceState);
         OrderAlarmHelper.ensureUrgentChannel(this);
         if (getBridge() != null && getBridge().getWebView() != null) {

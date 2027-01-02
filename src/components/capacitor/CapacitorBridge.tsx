@@ -52,7 +52,6 @@ export function CapacitorBridge() {
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const notifTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fcmTokenRef = useRef<string | null>(null);
-  const pushSetupDoneRef = useRef(false);
 
   const [exitToast, setExitToast] = useState(false);
   const [foregroundNotif, setForegroundNotif] =
@@ -227,6 +226,7 @@ export function CapacitorBridge() {
 
     const syncTokenToSupabase = async (token: string) => {
       fcmTokenRef.current = token;
+      try { window.localStorage.setItem("kitapesan_fcm_token", token); } catch { /* abaikan */ }
       const { error } = await supabase.rpc("register_device_token", {
         p_token: token,
         p_platform: platform,
@@ -239,9 +239,6 @@ export function CapacitorBridge() {
     if (fcmTokenRef.current) {
       syncTokenToSupabase(fcmTokenRef.current);
     }
-
-    if (pushSetupDoneRef.current) return;
-    pushSetupDoneRef.current = true;
 
     let cancelled = false;
     const handles: Array<Promise<{ remove: () => Promise<void> }>> = [];
@@ -330,6 +327,7 @@ export function CapacitorBridge() {
     return () => {
       cancelled = true;
       if (notifTimerRef.current) clearTimeout(notifTimerRef.current);
+      for (const handle of handles) handle.then(listener => listener.remove()).catch(() => {});
     };
   }, [user?.id, router]);
 

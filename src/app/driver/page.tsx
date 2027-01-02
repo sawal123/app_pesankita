@@ -1,7 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useLiveDriverRefresh } from "@/lib/store/use-live-driver-refresh";
+import { currentLocation } from "@/lib/utils/driver-location";
+import type { LocationFix } from "@/lib/utils/location";
 import { useRouter } from "next/navigation";
 import {
   BellRing,
@@ -20,7 +23,6 @@ import { MobileShell } from "@/components/ui/MobileShell";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { DriverStateGate } from "@/components/driver/DriverStateGate";
 import { useDriverContext } from "@/lib/store/use-driver-context";
-import { supabase } from "@/lib/supabase/client";
 import {
   getDriverActiveOrder,
   getDriverTodayMetrics,
@@ -98,7 +100,9 @@ export default function DriverHomePage() {
   const expiredHandledRef = useRef<Set<string>>(new Set());
   const scanRadiusRef = useRef<number>(5);
 
-  const loadDashboardData = useCallback(async () => {
+  const loadVersion=useRef(0);
+  const loadDashboardData = useCallback(async (signal?:AbortSignal) => {
+    const request=++loadVersion.current;
     if (!driver || driver.status !== "active") return;
     setActionError(null);
     try {
@@ -112,6 +116,7 @@ export default function DriverHomePage() {
         getDriverActiveOrder(driver.id),
         getNearbyActiveBranches(driverCoords, scanRadiusRef.current),
       ]);
+      if(signal?.aborted || request!==loadVersion.current)return;
       setMetrics(m);
       setOffers(incomingOffers);
       setActiveOrder(active);
@@ -180,57 +185,10 @@ export default function DriverHomePage() {
     }
   };
 
-  useEffect(() => {
-    if (!driver || driver.status !== "active") return;
-    setLoadingData(true);
-    loadDashboardData();
+  useLiveDriverRefresh(loadDashboardData,{key:driver?.status==="active"?`dashboard-${driver.id}`:null,
+    table:"order_offers",filter:`driver_id=eq.${driver?.id}`,intervalMs:6000});
 
-    const channel = supabase
-      .channel(`driver-dispatch-feed-${driver.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "order_offers",
-          filter: `driver_id=eq.${driver.id}`,
-        },
-        () => {
-          loadDashboardData();
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "orders",
-        },
-        () => {
-          loadDashboardData();
-        }
-      )
-      .subscribe();
-
-    // Poll ringan setiap 6 detik saat online & tidak sedang mengantar
-    // agar rotasi antrean dari driver lain yang timeout tetap mulus
-    const pollTimer = window.setInterval(() => {
-      if (driver.is_online) {
-        loadDashboardData();
-      }
-    }, 6000);
-
-    return () => {
-      window.clearInterval(pollTimer);
-      supabase.removeChannel(channel);
-    };
-  }, [driver, loadDashboardData]);
-
-  const cooldownUntilMs = useMemo(() => {
-    if (!driver?.cooldown_until) return 0;
-    const ts = new Date(driver.cooldown_until).getTime();
-    return Number.isFinite(ts) ? ts : 0;
-  }, [driver?.cooldown_until]);
+  const cooldownUntilMs=Date.parse(driver?.cooldown_until??"") || 0;
 
   const cooldownRemainingSec = Math.max(
     0,
@@ -323,7 +281,7 @@ export default function DriverHomePage() {
     setActionError(null);
     if (nextOnline) setPenaltyNotice(null);
 
-    const updateStatus = async (coords?: { lat: number; lng: number }) => {
+    const updateStatus = async (coords?: LocationFix) => {
       try {
         const updated = await toggleDriverOnline(driver.id, nextOnline, coords);
         setDriver({ ...driver, ...updated });
@@ -336,22 +294,14 @@ export default function DriverHomePage() {
       }
     };
 
-    if (nextOnline && typeof navigator !== "undefined" && navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          updateStatus({
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-          });
-        },
-        () => {
-          updateStatus();
-        },
-        { timeout: 3000 }
-      );
-    } else {
-      await updateStatus();
+    try {
+      if(nextOnline)await updateStatus(await currentLocation());
+      else await updateStatus();
+    } catch(error) {
+      setActionError(extractErrorMessage(error,"GPS wajib aktif dan akurat sebelum Online."));
+      setTogglingOnline(false);
     }
+
   };
 
   if (
@@ -395,6 +345,7 @@ export default function DriverHomePage() {
       </header>
 
       <main className="px-page-margin flex flex-col gap-gutter-xl">
+        <p className="text-xs text-light-on-surface-variant">Lokasi dibagikan selama Online atau mengantar. Di Android, notifikasi GPS tetap aktif saat membuka aplikasi navigasi.</p>
         {/* Prominent ON / OFF Control Button */}
         <section>
           <button
